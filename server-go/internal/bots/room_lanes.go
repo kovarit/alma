@@ -28,7 +28,6 @@ import (
 	"fmt"
 	stdlog "log"
 	"math/rand/v2"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -36,6 +35,7 @@ import (
 	"time"
 
 	"github.com/yetone/alma/server-go/internal/jsonx"
+	"github.com/yetone/alma/server-go/internal/lazyre"
 	"github.com/yetone/alma/server-go/internal/llmsession"
 	"github.com/yetone/alma/server-go/internal/personal"
 )
@@ -154,9 +154,9 @@ func roomYieldDelay() time.Duration {
 
 // Error classes of a failed bot turn (Cumora daemon.ts).
 var (
-	roomRateLimitRE   = regexp.MustCompile(`(?i)\b(429|503)\b|too many requests|rate.?limit|\bquota\b|resource_exhausted|usage limit|session limit|overloaded|insufficient_quota|service (temporarily )?unavailable`)
-	roomOperatorFixRE = regexp.MustCompile(`(?i)not logged in|please run /login|credit balance is too low|insufficient (credit|quota)|invalid api key|unauthorized`)
-	roomRouteRE       = regexp.MustCompile(`"responseMode"\s*:\s*"(me|each|one-of-us)"`)
+	roomRateLimitRE   = lazyre.New(`(?i)\b(429|503)\b|too many requests|rate.?limit|\bquota\b|resource_exhausted|usage limit|session limit|overloaded|insufficient_quota|service (temporarily )?unavailable`)
+	roomOperatorFixRE = lazyre.New(`(?i)not logged in|please run /login|credit balance is too low|insufficient (credit|quota)|invalid api key|unauthorized`)
+	roomRouteRE       = lazyre.New(`"responseMode"\s*:\s*"(me|each|one-of-us)"`)
 )
 
 // roomErrorClass is "operator" (only the owner can fix it), "rate" (a rate
@@ -480,6 +480,22 @@ func (o *Orchestrator) syncRoomGenerating(roomID string) {
 	host.Broadcast(ctx, "thread_generating", data)
 }
 
+// GeneratingRooms is the rooms whose members are at work, as the clients
+// were last told. It takes only o.mu: the thread hub asks while it holds its
+// own lock, and syncRoomGenerating broadcasts through that hub with genMu held.
+func (o *Orchestrator) GeneratingRooms() []string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	var ids []string
+	for id, st := range o.rooms {
+		if st != nil && st.generating {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
 type laneDone struct {
 	typ  string
 	data *jsonx.Object
@@ -757,7 +773,15 @@ func (o *Orchestrator) dropRoomLanes(ctx context.Context, roomID, botID string) 
 		}
 	}
 	for _, lane := range lanes {
-		host.DeleteThread(ctx, lane)
+		o.dropLane(ctx, host, lane)
+	}
+}
+
+// dropLane deletes a lane's thread. A lane left behind only wastes room
+// (it stays hidden, and a new one is made), so a failure is logged.
+func (o *Orchestrator) dropLane(ctx context.Context, host RoomHost, lane string) {
+	if err := host.DeleteThread(ctx, lane); err != nil {
+		stdlog.Printf("[Room] lane %s not deleted: %v", lane, err)
 	}
 }
 
@@ -845,7 +869,7 @@ func (o *Orchestrator) runLane(ctx context.Context, r *roomRunner) {
 		}
 		o.mu.Unlock()
 		if first {
-			o.clearRoomGenerating(context.WithoutCancel(ctx), host, r.room, "No model configured for this room or bot. Select a model or set a default model in Settings.")
+			o.roomError(context.WithoutCancel(ctx), host, r.room, "No model configured for this room or bot. Select a model or set a default model in Settings.")
 		}
 		return
 	}
@@ -1184,7 +1208,7 @@ func (o *Orchestrator) ensureLane(ctx context.Context, host RoomHost, r *roomRun
 		o.mu.Lock()
 		delete(o.laneOwners, lane)
 		o.mu.Unlock()
-		host.DeleteThread(ctx, lane)
+		o.dropLane(ctx, host, lane)
 		lane = ""
 	}
 	if lane == "" {
@@ -1464,7 +1488,7 @@ func (o *Orchestrator) laneFailed(ctx context.Context, host RoomHost, r *roomRun
 	case "unsent":
 		if stuck != "" {
 			stdlog.Printf("[Room] %s in %s: lane %s stays busy, starting a new one", bot.Slug, room.ThreadID, stuck)
-			host.DeleteThread(context.WithoutCancel(ctx), stuck)
+			o.dropLane(context.WithoutCancel(ctx), host, stuck)
 		}
 		if tries > roomLaneRetryMax {
 			stdlog.Printf("[Room] %s in %s: turn not started, waiting for the next message: %s", bot.Slug, room.ThreadID, firstLine(msg))
@@ -1933,9 +1957,30 @@ func directedAway(l RoomLine, botID string, directed map[string][]string) bool {
 	return ok && l.Kind == "human" && !slices.Contains(to, botID)
 }
 
+// roomCaller is the teammate whose unread message calls botID by name
+// ("@dev, can you check this?"), "" for none. "@all" calls nobody in
+// particular.
+func roomCaller(room *BotRoomSummary, botID string, unread []RoomLine) string {
+	members := make([]BotProfile, 0, len(room.Members))
+	for _, m := range room.Members {
+		members = append(members, BotProfile{ID: m.BotID, Name: m.Name, Slug: m.Slug, Enabled: true})
+	}
+	for _, l := range slices.Backward(unread) {
+		if l.Kind != "bot" || l.BotID == botID || mentionsAll(l.Text, members) {
+			continue
+		}
+		if slices.Contains(botIDs(ExtractMentionedBots(l.Text, members, "", len(members), false)), botID) {
+			return roomLineLabel(l)
+		}
+	}
+	return ""
+}
+
 // roomTriageGate decides whether a woken bot thinks. Deterministic checks
 // first (Cumora triage-core.ts), then the small model for bot-only news;
-// that one fails closed. why says which rule decided.
+// that one fails closed. A teammate's "@name" is a deterministic one: the
+// small model, or none being set, or the owner being away kept a called bot
+// silent (Discord: 老李). why says which rule decided.
 func (o *Orchestrator) roomTriageGate(ctx context.Context, host RoomHost, room *BotRoomSummary, bot *BotProfile, log, unread []RoomLine, directed map[string][]string, humanAt time.Time, turnModel string) (bool, string, string) {
 	if len(unread) == 0 {
 		return false, "", "empty-inbox"
@@ -1956,6 +2001,9 @@ func (o *Orchestrator) roomTriageGate(ctx context.Context, host RoomHost, room *
 		return false, "", "system-only"
 	}
 	sinceHuman, distinct := roomLoopState(log)
+	if by := roomCaller(room, bot.ID, unread); by != "" && sinceHuman < roomHardLoopCap {
+		return true, by + ` called you by name. Do or answer what they ask of you; when it is only a thanks, an agreement or a wrap-up, reply "(no output)".`, "called by " + by
+	}
 	claimed := o.roomClaimed(ctx, room.ThreadID)
 	if claimed || roomHumanActive(log, humanAt) {
 		if sinceHuman >= roomHardLoopCap {

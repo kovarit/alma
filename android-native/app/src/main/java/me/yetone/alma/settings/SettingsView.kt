@@ -76,6 +76,7 @@ private object SettingsPage {
     const val SKILLS = "skills"
     const val BOTS = "personal.bots"
     const val FEATURES = "features"
+    const val AGENTS = "coding.agents"
     const val MODEL = "model."
 }
 
@@ -105,6 +106,7 @@ fun SettingsView(app: AppModel, onDismiss: () -> Unit) {
             "scheme" -> path.push(SettingsPage.SCHEME)
             "connlog" -> path.push(SettingsPage.LOG)
             "features" -> path.push(SettingsPage.FEATURES)
+            "codingagents" -> path.push(SettingsPage.AGENTS)
             "toolmodel" -> path.push(SettingsPage.MODEL + BackgroundModel.Tool.name)
             "translationmodel" -> path.push(SettingsPage.MODEL + BackgroundModel.Translation.name)
         }
@@ -143,6 +145,7 @@ fun SettingsView(app: AppModel, onDismiss: () -> Unit) {
                         SettingsPage.PHRASES -> QuickPhrasesEditor()
                         SettingsPage.SKILLS -> SkillsSettings(app)
                         SettingsPage.FEATURES -> FeaturesSettings(app)
+                        SettingsPage.AGENTS -> CodingAgentsSettings(app)
                         ProvidersStore.PAGE -> ProvidersSettings(app, providers)
                         ProvidersStore.ADD -> AddProviderPage(app, providers)
                         SettingsPage.BOTS -> me.yetone.alma.personal.BotsDirectoryPage(app) { tid ->
@@ -404,6 +407,7 @@ private fun SettingsRoot(
                 Labeled("Skills", "", disclosure = true) { push(SettingsPage.SKILLS) }
                 if (app.api != null) Labeled("Features to Show", Feature.summary(app.settings.hiddenFeatures), Sys.secondaryLabel, disclosure = true) { push(SettingsPage.FEATURES) }
                 Labeled("Providers", "", separator = app.api != null, disclosure = true) { push(ProvidersStore.PAGE) }
+                if (app.api != null) Labeled("Coding Agents", "", disclosure = true) { push(SettingsPage.AGENTS) }
                 if (app.api != null) BackgroundModelRow(app, BackgroundModel.Tool) { push(SettingsPage.MODEL + it.name) }
             }
 
@@ -561,6 +565,7 @@ private fun StatusText(app: AppModel) {
             TunnelRoute.Direct -> when (app.road) {
                 DirectRoad.Lan -> "Connected · Local network"
                 DirectRoad.Tailscale -> "Connected · Direct over Tailscale"
+                DirectRoad.Vpn -> "Connected · Direct over VPN"
                 DirectRoad.Internet -> "Connected · Direct over the internet"
                 null -> "Connected · Direct"
             } to Theme.accent
@@ -685,9 +690,9 @@ private fun RoutePreferenceRow(separator: Boolean = false) {
     val label = { p: me.yetone.alma.relay.RoutePreference ->
         when (p) {
             me.yetone.alma.relay.RoutePreference.Automatic -> "Automatic"
-            me.yetone.alma.relay.RoutePreference.NoTailnet -> "Skip Tailscale"
+            me.yetone.alma.relay.RoutePreference.NoTailnet -> "Skip Tailscale / VPN"
             me.yetone.alma.relay.RoutePreference.RelayOnly -> "Relay only"
-            me.yetone.alma.relay.RoutePreference.TailnetOnly -> "Tailscale only"
+            me.yetone.alma.relay.RoutePreference.TailnetOnly -> "Tailscale / VPN only"
         }
     }
     Box {

@@ -515,6 +515,8 @@ struct ModelInfo: Identifiable, Sendable, Hashable {
     /// It has a Fast mode: a priority service tier, or an ACP agent's own
     /// Fast switch (the desktop composer's cmpSupportsFast).
     let fast: Bool
+    /// Codex offers Ultrafast above Fast (Discord: jimmy).
+    let ultrafast: Bool
     /// Fast is on when the chat never chose (defaultServiceTier priority).
     let fastByDefault: Bool
     /// An ACP agent rather than a provider's model.
@@ -534,6 +536,7 @@ struct ModelInfo: Identifiable, Sendable, Hashable {
         let tiers = caps?["serviceTiers"]?.array?.compactMap(\.string) ?? []
         agent = json["providerType"]?.string == "acp"
         fast = tiers.contains("priority") || (agent && caps?["acpFastMode"]?.bool == true)
+        ultrafast = agent && caps?["acpFastMode"]?.bool == true && caps?["acpUltrafast"]?.bool == true
         fastByDefault = caps?["defaultServiceTier"]?.string == "priority"
     }
 
@@ -545,15 +548,30 @@ struct ModelInfo: Identifiable, Sendable, Hashable {
     /// before "· routing group". Mirrors electron/model-display-name.ts.
     static func displayName(_ name: String?, id: String) -> String {
         let n = (name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if n.isEmpty { return id }
-        guard n.hasPrefix("·") else { return n }
+        if n.isEmpty { return shortName(id) }
+        guard n.hasPrefix("·") else { return shortName(n) }
         let source = n.dropFirst().trimmingCharacters(in: .whitespacesAndNewlines)
-        if source.isEmpty { return id }
-        var base = id
+        if source.isEmpty { return shortName(id) }
+        var base = shortName(id)
         if source.caseInsensitiveCompare("routing group") == .orderedSame,
            let slash = id.lastIndex(of: "/"), id.index(after: slash) < id.endIndex {
             base = String(id[id.index(after: slash)...])
         }
         return "\(base) · \(source)"
+    }
+
+    /// A name without its resource path: Fireworks lists its models as
+    /// "accounts/fireworks/models/<name>" and its routers as
+    /// "accounts/fireworks/routers/<name>", so a narrow row was cut before the
+    /// part that tells two models apart (Discord: jjb). A router says that it
+    /// is one, as a model may have the same name; another account's model
+    /// keeps the account. Any other name is returned as it is.
+    static func shortName(_ name: String) -> String {
+        guard name.hasPrefix("accounts/") else { return name }
+        let parts = name.split(separator: "/", maxSplits: 3, omittingEmptySubsequences: false)
+        guard parts.count == 4, !parts[1].isEmpty, !parts[3].isEmpty,
+              parts[2] == "models" || parts[2] == "routers" else { return name }
+        let model = parts[1] == "fireworks" ? String(parts[3]) : "\(parts[1])/\(parts[3])"
+        return parts[2] == "routers" ? "\(model) · router" : model
     }
 }

@@ -18,7 +18,8 @@ import SwiftUI
 /// ALMA_DEV_HERDR_RECAP=1: a chat of the default fixture has a recap after
 /// its first turn, and asking for one makes another after its last reply,
 /// 2s on (as Claude Code's away summary); =none: the Mac is too old (404).
-/// ALMA_DEV_HERDR_ARCHIVED=open: the Archived page opens; =0: none archived.
+/// ALMA_DEV_HERDR_ARCHIVED=open: the Archived page opens; =0: none archived;
+/// =many: it opens with enough chats for its search field.
 /// ALMA_DEV_HERDR_MANY=1: dozens of chats over two months, with times.
 /// ALMA_DEV_HERDR_ANSWERED=1: no chat waits on you; one old one finished.
 /// ALMA_DEV_HERDR_FILE_ROOT=<dir>: /api/herdr/file answers from that folder,
@@ -120,7 +121,7 @@ struct DevHerdrSurface: View {
                 let link = PairingLink(target: URL(string: "https://here.local")!, e2e: false, code: "")
                 app.devSeedPairings(Pairing(id: "dev-here", link: link, pairedAt: .now, name: "Mac mini"))
             }
-            if env["ALMA_DEV_HERDR_ARCHIVED"] == "open" { path = [AgentRoute.archived] }
+            if ["open", "many"].contains(env["ALMA_DEV_HERDR_ARCHIVED"] ?? "") { path = [AgentRoute.archived] }
             // ALMA_DEV_HERDR_ROUTE=<route>: that page open, e.g. herdr-ws:w1 (one space's chats).
             if let route = env["ALMA_DEV_HERDR_ROUTE"] { path = [route] }
             // ALMA_DEV_HERDR_NEWTAB=<workspace>: a new tab is opened there a
@@ -188,12 +189,7 @@ struct DevHerdrSurface: View {
                 }
             }
             let laterKey = MacScope.active("agents.later")
-            if let tab = env["ALMA_DEV_HERDR_LATER"], let day = Calendar.current.date(byAdding: .day, value: 1, to: .now),
-               let morning = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: day) {
-                UserDefaults.standard.set("\(tab)\t\(Int(morning.timeIntervalSince1970))", forKey: laterKey)
-            } else {
-                UserDefaults.standard.removeObject(forKey: laterKey)
-            }
+            UserDefaults.standard.removeObject(forKey: laterKey)
         }
     }
 }
@@ -387,7 +383,11 @@ enum DevHerdrFixture {
             chat("a1", 0.4, "auto", "w1", "alma", "Sidebar polish", "Tighten the sidebar row spacing", "claude"),
             chat("a2", 5, "manual", "w2", "magpie", "Relay metrics", "Chart the relay's reconnects", "codex"),
             chat("a3", 26, "auto", "w1", "alma", "", "", "pi"),
-        ]
+        ] + (ProcessInfo.processInfo.environment["ALMA_DEV_HERDR_ARCHIVED"] != "many" ? [] : [
+            chat("a4", 50, "manual", "w1", "alma", "", "Fix the upload retry", "claude"),
+            chat("a5", 75, "manual", "w2", "magpie", "", "Draft the release notes", "codex"),
+            chat("a6", 99, "manual", "w1", "alma", "", "Why the build is slow", "claude"),
+        ])
     }
 
     /// Each chat's goal and loop (GET /api/herdr/ongoing), with
@@ -1116,6 +1116,13 @@ final class FakeHerdrBackend: Backend, @unchecked Sendable {
     /// The Mac's pinned chats and workspaces.
     private var pins: [String] = []
     private var workspacePins: [String] = []
+    /// The Mac's synced Later map (tabId -> unix ms).
+    private var laterTabs: [String: Double] = {
+        guard let tab = ProcessInfo.processInfo.environment["ALMA_DEV_HERDR_LATER"], !tab.isEmpty,
+              let day = Calendar.current.date(byAdding: .day, value: 1, to: .now),
+              let morning = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: day) else { return [:] }
+        return [tab: (morning.timeIntervalSince1970 * 1000).rounded()]
+    }()
     /// The Mac's archived chats, newest first.
     private var archived: [JSONValue] = ProcessInfo.processInfo.environment["ALMA_DEV_HERDR_ARCHIVED"] == "0" ? [] : DevHerdrFixture.archived
     /// The archive's settings: when idle chats sleep (Settings → Advanced).
@@ -1418,6 +1425,29 @@ final class FakeHerdrBackend: Backend, @unchecked Sendable {
             }
             json = ["tabs": .array(tabs), "workspaces": .array(workspaces)]
             if Self.coreRestart, let tab = put?["tab"]?.string, put?["pinned"]?.bool != false { restartCore(away: tab) }
+        } else if path.hasPrefix("/api/herdr/later") {
+            let put = method == "PUT" ? body.flatMap { JSONValue.parse($0) } : nil
+            let nowMs = Date.now.timeIntervalSince1970 * 1000
+            let tabsObj: [String: JSONValue] = lock.withLock {
+                laterTabs = laterTabs.filter { $0.value > nowMs }
+                if let map = put?["tabs"]?.object {
+                    var next: [String: Double] = [:]
+                    for (k, v) in map {
+                        if let ms = v.double, ms.isFinite, ms > nowMs { next[k] = ms.rounded() }
+                    }
+                    laterTabs = next
+                } else if let tab = put?["tab"]?.string, !tab.isEmpty {
+                    if let ms = put?["until"]?.double, ms.isFinite, ms > nowMs {
+                        laterTabs[tab] = ms.rounded()
+                    } else {
+                        laterTabs.removeValue(forKey: tab)
+                    }
+                }
+                var out: [String: JSONValue] = [:]
+                for (k, v) in laterTabs { out[k] = .number(v) }
+                return out
+            }
+            json = ["tabs": .object(tabsObj)]
         } else if path.hasPrefix("/api/herdr/archive") {
             json = archiveRoute(method, path, body: body.flatMap { JSONValue.parse($0) })
         } else if path.hasPrefix("/api/fs/mkdir") {
@@ -1928,6 +1958,10 @@ final class FakeHerdrBackend: Backend, @unchecked Sendable {
                 changed = true
                 return ["ok": true, "id": chat["id"] ?? .null, "pane_id": "p-reopened", "tab_id": "t-reopened",
                         "workspace_id": chat["workspace_id"] ?? .null, "workspace": chat["workspace"] ?? .null]
+            }
+            if path.hasPrefix("/api/herdr/archive/search") {
+                // What was said: one hit, in a chat whose name doesn't match.
+                return ["hits": [["id": "a5", "snippet": .string("…so the \(body?["q"]?.string ?? "") moves to the next version, and the notes say why in one line…")]], "cut": false]
             }
             if method == "PUT", path.hasPrefix("/api/herdr/archive/settings") {
                 for (k, v) in body?.object ?? [:] where k != "enabled" { archiveSettings[k] = v }

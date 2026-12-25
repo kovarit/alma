@@ -333,17 +333,22 @@
             "canRun": "允许执行",
             "broughtBack": "旁聊已带回",
             "broughtBackDesc": "主对话会在你下一条消息时一并收到。",
+            "broughtBackAgent": "{{agent}} 会在你下一条消息时一并收到。",
             "refLabel": "旁聊：{{question}}",
             "noNesting": "旁聊里不能再开旁聊。",
             "askSelection": "在旁聊中提问",
             "needsMessage": "发出第一条消息后才能开旁聊。",
             "commandDescription": "带着当前对话的上下文另问一句，不打扰主对话",
             "emptySubtitle": "这里继续提问，不会打断主聊天",
+            "emptySubtitleAgent": "就这个会话提问，不会打断 {{agent}}",
             "inputPlaceholder": "在旁聊中提问…",
             "newChat": "新建旁聊",
             "selectedSnippets": "{{count}} 个已选文本片段",
             "selectedSnippetsPlural": "{{count}} 个已选文本片段",
-            "clearSnippets": "清除已选片段"
+            "clearSnippets": "清除已选片段",
+            "history": "之前的旁聊",
+            "closeChat": "关闭旁聊",
+            "deleteChat": "删除旁聊"
         },
         "stash": {
             "title": "暂存",
@@ -394,6 +399,8 @@
         "redirectPlaceholder": "或者告诉它换个做法…",
         "typing": "输入消息...",
         "askAnything": "随便问 — @ 引用文件，/ 使用命令",
+        "expandComposer": "展开输入框",
+        "collapseComposer": "收起输入框",
         "moreOptions": "更多选项",
         "scheduledSend": {
             "menu": "定时发送…",
@@ -432,12 +439,14 @@
         "compose": "撰写",
         "aiAvatarLabel": "A",
         "aiThinking": "思考中...",
+        "waitContext": "上下文约 {{tokens}} tokens",
         "retry": {
             "upstreamError": "上游请求失败",
             "statusCountdown": "上游返回 {{code}}，{{seconds}} 秒后重试（第 {{attempt}}/{{max}} 次）…",
             "statusRetrying": "上游返回 {{code}}，正在第 {{attempt}}/{{max}} 次重试…",
             "reasonCountdown": "{{reason}}，{{seconds}} 秒后重试（第 {{attempt}}/{{max}} 次）…",
-            "reasonRetrying": "{{reason}}，正在第 {{attempt}}/{{max}} 次重试…"
+            "reasonRetrying": "{{reason}}，正在第 {{attempt}}/{{max}} 次重试…",
+            "switching": "{{reason}}，换用 {{model}}…"
         },
         "followBottom": "跟随底部",
         "followLiveReply": "跟随实时回复",
@@ -1012,6 +1021,10 @@
         "description": "调整支持扩展思考的模型的推理强度。",
         "fast": "Fast",
         "fastDesc": "约快 1.5 倍，额度消耗也更快。子 Agent 跟随。",
+        "speed": "速度",
+        "standard": "标准",
+        "ultrafast": "Ultrafast",
+        "ultrafastDesc": "最快的一档，适合等不得的活。",
         "effortDesc": {
             "off": "禁用扩展思考",
             "low": "快速响应，最少推理",
@@ -1383,6 +1396,9 @@
             "embeddingMissingDesc": "记忆照常保存，按文字查找。选一个嵌入模型，或使用本地模型，就能按意思查找。",
             "embeddingFailed": "记忆的嵌入模型没有正常响应",
             "embeddingFailedDesc": "暂时按文字查找记忆。请换一个服务商提供的嵌入模型，或使用本地模型。",
+            "extractFailed": "记忆提取失败",
+            "extractStoodIn": "记忆工具模型用不了，这次改用了 {{model}}",
+            "extractFailedReason": "{{model}}：{{error}}",
             "setUp": "去设置",
             "localModels": "本地模型",
             "downloadingModel": "正在下载模型…",
@@ -1564,6 +1580,10 @@
             "syncSidebarHost": "在 Alma 与 Herdr 之间同步切换电脑",
             "codingAgents": "编程智能体",
             "installAgent": "安装",
+            "updateAgent": "更新",
+            "updateAgents": "全部更新",
+            "agentQueued": "等待中",
+            "agentUpdating": "更新中",
             "herdrEnabled": "使用 Herdr",
             "use": {
                 "title": "使用",
@@ -1963,6 +1983,11 @@
                 "desc": "超过这个时间，回复不等选择结果直接开始",
                 "seconds": "%s 秒"
             },
+            "fallbackModels": {
+                "title": "备用模型",
+                "desc": "模型无法回答时，按顺序换下一个接着答",
+                "add": "添加模型"
+            },
             "skillModel": {
                 "title": "技能模型",
                 "desc": "为每条消息挑选技能"
@@ -2130,7 +2155,7 @@
             "caCertPathDesc": "用于 TLS 拦截代理（如 Zscaler）企业网络的 PEM 证书包。在系统根证书基础上追加，作用于所有出站连接。留空时回退读取 SSL_CERT_FILE / REQUESTS_CA_BUNDLE 环境变量。",
             "remoteRoutes": "远程电脑",
             "remoteRoutesLan": "局域网",
-            "remoteRoutesTailnet": "Tailscale",
+            "remoteRoutesTailnet": "Tailscale / 虚拟局域网",
             "remoteRoutesRelay": "加密中继"
         },
         "webSearch": {
@@ -2174,9 +2199,9 @@
             "relayConnection": "中继连接",
             "deviceName": "设备名称",
             "deviceNameHint": "手机和其他设备上显示的这台电脑的名称。留空则使用系统名称。",
-            "tailnetAddress": "Tailscale 地址",
+            "tailnetAddress": "虚拟局域网地址",
             "tailnetAddressPlaceholder": "例如 100.101.7.3",
-            "tailnetAddressHint": "只有 Tailscale 跑在 Loon、Surge 这类代理 App 里、Alma 找不到它时才需要填。",
+            "tailnetAddressHint": "这台电脑在 Tailscale、EasyTier、ZeroTier 或 WireGuard 里的地址。Alma 一般能自己找到，找不到时才需要填，比如 Tailscale 跑在 Loon、Surge 这类代理 App 里。",
             "deviceNameSave": "保存",
             "deviceNameSaved": "已保存",
             "officialRelayHint": "使用 Alma 官方中继（{{host}}）。",
@@ -4108,6 +4133,8 @@
             "saveProfile": "保存配置",
             "soulPlaceholder": "定义这个机器人的人格、角色、专长和边界…",
             "saveSoul": "保存 SOUL.md",
+            "userTitle": "聊天对象（USER.md）",
+            "userPlaceholder": "对方的名字、怎么称呼…留空就用你自己的资料。",
             "groupMode": {
                 "on_mention": "被 @ 时回复",
                 "active": "活跃（响应所有消息）",
@@ -4144,6 +4171,7 @@
             "msgCreated": "已创建机器人 {{name}}",
             "msgSavedProfile": "已保存机器人配置",
             "msgSavedSoul": "已保存 SOUL.md",
+            "msgSavedUser": "已保存 USER.md",
             "msgDeleted": "已删除机器人",
             "msgProposalApproved": "已批准提案",
             "msgProposalDismissed": "已忽略提案",
@@ -4154,6 +4182,8 @@
             "avatar": "头像",
             "avatarFace": "几何",
             "avatarEmoji": "表情符号",
+            "avatarPicture": "图片",
+            "pictureUnreadable": "这张图片读不了，请用 PNG、JPEG、WebP 或 GIF。",
             "shape": "形状",
             "expression": "表情",
             "colorLabel": "颜色",
@@ -4454,6 +4484,11 @@
             "banner": "已归档",
             "unarchive": "取消归档",
             "shelf": "已归档"
+        },
+        "quota": {
+            "title": "剩余额度",
+            "pin": "在侧边栏显示",
+            "unpin": "不在侧边栏显示"
         },
         "background": {
             "shelf": "后台任务",
@@ -6757,12 +6792,25 @@
         },
         "add": {
             "title": "添加电脑",
-            "description": "粘贴那台电脑上 Alma「设置 › 远程访问 › 高级」里的配对链接。",
-            "link": "配对链接",
+            "description": "粘贴那台电脑上 Alma「设置 › 远程访问 › 高级」里的配对链接，或输入能用 SSH 登录的电脑。",
+            "link": "配对链接或 SSH 主机",
             "name": "名称",
             "optional": "可选",
             "checking": "正在检查链接…",
-            "add": "添加"
+            "add": "添加",
+            "linkPlaceholder": "alma://connect?… 或 user@host",
+            "connecting": "正在连接 {{name}}…",
+            "installing": "正在 {{name}} 上安装 Herdr Core…",
+            "needsCore": "{{name}} 上还没有 Herdr Core，Alma 可以装上。",
+            "oldCore": "{{name}} 上的 Herdr Core 版本太旧，Alma 可以更新它。",
+            "installAdd": "安装并添加",
+            "updateAdd": "更新并添加",
+            "unreachable": "连不上 {{name}}：{{error}}。请确认“ssh {{name}}”无需输入密码就能登录。",
+            "alreadyAdded": "这台电脑已经添加过了。",
+            "nameTaken": "已有另一台电脑使用这个名称。",
+            "badName": "名称只能用字母 a–z、数字和 - _ .。",
+            "noCore": "使用 SSH 需要这台电脑上运行着 Herdr Core。",
+            "installFailed": "无法在 {{name}} 上安装 Herdr Core：{{error}}"
         },
         "manage": {
             "title": "电脑",
@@ -6772,6 +6820,7 @@
             "forget": "移除",
             "forgetTitle": "移除 {{name}}？",
             "forgetDescription": "之后需要它的配对链接才能再次添加。",
+            "forgetSSH": "那台电脑上运行的内容会继续运行。",
             "rename": "重命名…",
             "forgetMenu": "移除…",
             "done": "完成"
@@ -6796,6 +6845,7 @@
             "noFolders": "这里没有文件夹",
             "browseUpdate": "请更新那台电脑上的 Alma 以浏览其文件夹。",
             "browseFailed": "无法打开该文件夹。",
+            "computer": "电脑",
             "folder": "文件夹",
             "folderHint": "那台电脑上的文件夹。留空则使用主目录。",
             "browse": "选择…",
@@ -6822,6 +6872,7 @@
             "notConnected": "未连接",
             "direct": "局域网直连",
             "tailscale": "Tailscale 直连",
+            "vpn": "虚拟局域网直连",
             "relay": "经由 Relay",
             "connecting": "正在连接…",
             "relayReconnecting": "正在重连 · 经由 Relay",
@@ -6874,6 +6925,7 @@
             "wsLess": "收起",
             "wsAll": "全部工作区",
             "pinned": "已置顶",
+            "later": "稍后",
             "queuePill": "{{blocked}} 个等你处理，{{done}} 个已完成",
             "mutedMark": "已静音",
             "asleep": "已休眠"
@@ -6913,6 +6965,10 @@
             "reopenFailed": "无法重新打开：{{error}}",
             "noWorkspace": "其他",
             "cant": "这个对话不能归档",
+            "search": "搜索以往的对话",
+            "searching": "正在搜索…",
+            "searchCut": "没有全部读完，可能还有对话没找出来。",
+            "searchOutdated": "只搜索了名称。要搜索对话内容，请先更新那台电脑上的 Alma。",
             "previewTip": "只读预览历史记录",
             "readOnlyBadge": "已归档 · 只读预览",
             "backToList": "以往的对话",
@@ -7529,6 +7585,12 @@
             "resumeFailed": "无法继续：{{error}}",
             "cancelFailed": "无法取消暂缓：{{error}}",
             "snoozeFailed": "无法暂缓：{{error}}"
+        },
+        "later": {
+            "menu": "稍后",
+            "backToList": "移回列表",
+            "moved": "已移到稍后 · {{when}}",
+            "changeFailed": "无法更新稍后状态：{{error}}"
         },
         "widget": {
             "thisComputer": "这台电脑",

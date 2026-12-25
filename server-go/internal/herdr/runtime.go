@@ -181,6 +181,9 @@ type Runtime struct {
 	screenStreams map[string]map[*ScreenStream]bool
 	parkedHolds   *ParkedHolds
 	coreHold      func(terminal string, cols, rows int) ScreenHold
+	// coreCLI is Herdr Core's command and the environment that points it at
+	// the core Alma talks to (machines.go); nil without Herdr Core.
+	coreCLI func() (bin string, env []string)
 	// lingering is the phones' holds whose sockets closed, by pane
 	// (LeaveGrace); holdAfter is time.AfterFunc's (nil: it).
 	lingering  map[string]*lingerEntry
@@ -197,6 +200,9 @@ type Runtime struct {
 	// AgentSetup is the agents being installed with Herdr Core (nil: none;
 	// the server gives it where there is Herdr Core).
 	AgentSetup *AgentSetup
+
+	// AgentUpdates is the agents' versions and their updates (nil: none).
+	AgentUpdates *AgentUpdates
 	// onboarding is an Onboard under way: a second one waits for it.
 	onboardMu  sync.Mutex
 	onboarding *setupCall
@@ -215,6 +221,12 @@ type Runtime struct {
 	restoreMu    sync.Mutex
 	restoreTried map[string]bool
 	restoring    bool
+
+	// pruneSleep's (runtime_sleep.go): when it last looked, and the sleeping
+	// chats whose tab it has seen.
+	pruneMu   sync.Mutex
+	prunedAt  float64
+	sleepSeen map[string]bool
 
 	o             RuntimeOptions
 	sharedDir     string
@@ -329,6 +341,14 @@ func NewRuntime(o RuntimeOptions) *Runtime {
 		route = cb.Source
 		r.CoreIds = NewHerdrCoreIds(cb.Client.Call, r.Hub.Redecorate)
 		r.coreHold = func(terminal string, cols, rows int) ScreenHold { return cb.Client.Hold(terminal, cols, rows, nil) }
+		r.coreCLI = func() (string, []string) {
+			exe, _ := os.Executable()
+			env := CoreEnv(os.Environ(), runtime.GOOS, exe)
+			if socket := cb.Client.Socket(); socket != "" {
+				env = append(env, "HC_SOCKET="+socket)
+			}
+			return CoreBinary(r.o.Getenv, r.o.Home, runtime.GOOS), env
+		}
 	}
 
 	// Sleeping chats are kept where every server on this herdr sees them.
@@ -379,7 +399,7 @@ func NewRuntime(o RuntimeOptions) *Runtime {
 	if r.o.TranscriptPath == nil {
 		r.o.TranscriptPath = r.transcriptPath
 	}
-	r.Calls = &SleepCalls{Router: r.Router, Asleep: r.Sleep, Kick: r.Hub.Kick, LastUsed: r.Use.SetLastUsed, Now: r.o.Now, WakeShell: r.wakeShell, Notice: r.sleepNotice}
+	r.Calls = &SleepCalls{Router: r.Router, Asleep: r.Sleep, Kick: r.Hub.Kick, LastUsed: r.Use.SetLastUsed, Now: r.o.Now, WakeShell: r.wakeShell, Notice: r.sleepNotice, SessionOf: r.heldAgySession}
 	resumeFile := ""
 	if o.DataDir != "" {
 		resumeFile = filepath.Join(o.DataDir, "scheduled-resumes.json")
@@ -523,6 +543,11 @@ func NewRuntime(o RuntimeOptions) *Runtime {
 		After:       r.o.After,
 	})
 	r.Sweeper = r.newSleepSweep()
+	// What each snapshot forgets (NoteUse): sleeping chats whose tab is
+	// closed, when closed panes were written, archived chats open again.
+	r.Calls.Forgotten = r.keepLost
+	r.Use.PruneSleep, r.Use.PruneWritten = r.pruneSleep, r.Sources.Active.Prune
+	r.Use.Archive, r.Use.ArchiveChanged = r.Archive, r.ArchiveChanged
 	if r.CoreSource != nil && o.Session == "" {
 		// A new tab that finds no free pty archives sleeping chats for one.
 		r.CoreSource.SetOutOfPtys(func() int {
@@ -964,6 +989,20 @@ func (r *Runtime) AgySessionOf(paneID string) string {
 		return ""
 	}
 	if f, ok := r.Sources.Agy.Get(paneID); ok {
+		return f.ID
+	}
+	return ""
+}
+
+// heldAgySession is the conversation the agy in paneID itself holds open, ""
+// when there is none or it was only guessed from the pane's folder: what
+// asks for it quits the agent and opens this conversation again, and a
+// guess could open another one. herdr's own pane names no session for agy.
+func (r *Runtime) heldAgySession(paneID string) string {
+	if r == nil || r.Sources == nil || r.Sources.Agy == nil {
+		return ""
+	}
+	if f, ok := r.Sources.Agy.Get(paneID); ok && f.Sure {
 		return f.ID
 	}
 	return ""

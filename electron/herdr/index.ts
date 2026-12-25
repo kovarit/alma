@@ -23,7 +23,7 @@ import { ParkedHolds, ViewHold, type TakenHold } from './hold-park';
 import { fromCoreId, isCoreId } from './core-snapshot';
 import { machineOf } from './core-machine';
 import { HerdrCoreIds, meshOf } from './core-ids';
-import { agyTurn, claudeTurn, codexTurn, piTurn, piTurnRuns, tailLines, transcriptBusy, waitsOnPerson, type Turn } from './core-status';
+import { agyTurn, claudeTurn, codexTurn, goalPromptOpen, piTurn, piTurnRuns, tailLines, transcriptBusy, waitsOnPerson, type Turn } from './core-status';
 import { hasLivePendingSubagents, parsePendingSubagents, type PendingSubagent } from './subagents-active';
 import { SUBMIT_SETTLE_MS, ensureSubmitted, hasSlashArg, piComposerHolds } from './submit';
 import { HerdrCoreSource, isCoreCall } from './core-source';
@@ -52,6 +52,7 @@ import { HerdrLiveActivity, type HerdrActivityPush } from './live-activity';
 import { HerdrMutes, type HerdrMuteList } from './mutes';
 import { HerdrPins } from './pins';
 import { cleanThreadGroup, HerdrGroups } from './groups';
+import { HerdrLater } from './later';
 import { deleteSessionRecord, hasSessionRecord } from './delete-chat';
 import { HerdrArchive, resumableAgentOf, type ArchivedChat, type ArchivePane, type ArchiveSettings } from './archive';
 import { HerdrPRs } from './prs';
@@ -619,6 +620,7 @@ export class HerdrService {
     private readonly gitRepos: GitRepoCache;
     readonly pins: HerdrPins;
     readonly groups: HerdrGroups;
+    readonly later: HerdrLater;
     /** Chats the user archived, kept to open again (archive.ts). */
     readonly archive: HerdrArchive;
     /** When each pane's chat was last used in this run: a turn, a look, a keystroke. */
@@ -655,10 +657,10 @@ export class HerdrService {
     /** Panes the sleep sweep found with a loop or goal of their own still going (keep-going.ts). */
     private goingOn = new Set<string>();
     /**
-     * Panes the sleep sweep last found busy (work left in the background,
-     * a session herdr has wrong), and when: tried again after
-     * SLEEP_BUSY_RETRY_MS, so the oldest busy chats don't take every turn
-     * and keep the ones behind them awake (Discord: JackL).
+     * Panes the sleep sweep last couldn't put asleep (work left in the
+     * background, a session herdr has wrong or doesn't name), and when: tried
+     * again after SLEEP_BUSY_RETRY_MS, so the oldest of them don't take every
+     * turn and keep the ones behind them awake (Discord: JackL).
      */
     private sleepBusy = new Map<string, number>();
     private readonly ongoing = new OngoingScan();
@@ -859,6 +861,9 @@ export class HerdrService {
         });
         this.pins = new HerdrPins(path.join(options.dataDir, 'pinned-tabs.json'));
         this.groups = new HerdrGroups(path.join(options.dataDir, 'thread-groups.json'));
+        this.later = new HerdrLater(path.join(options.dataDir, 'later-tabs.json'), () => Date.now(), tabs => {
+            this.hub.notify({ type: 'later', tabs });
+        });
         this.archive = new HerdrArchive(path.join(options.dataDir, 'archived-tabs.json'));
         // Chats the old idle sweep archived come back, asleep (restoreAutoArchived).
         if (!session) setInterval(() => void this.restoreAutoArchived(), 60_000).unref();
@@ -1547,8 +1552,25 @@ export class HerdrService {
             if (toCore) return this.core.call(method, p, timeoutMs);
         }
         delete p.parent_pane; // Herdr Core's alone
-        const out = this.client.call(method, p, timeoutMs);
+        const ready = method === 'agent.prompt' ? this.closeGoalPrompt(p, timeoutMs) : null;
+        const out = ready ? ready.then(() => this.client.call(method, p, timeoutMs)) : this.client.call(method, p, timeoutMs);
         return method === 'agent.prompt' ? out.then(r => this.promptWent(r, String(p.text ?? ''), timeoutMs)) : out;
+    }
+
+    /** Codex's "Resume paused goal?" on an old herdr's pane closed with Esc before a message goes in, as Herdr Core's agent.prompt does (X: @Tomyu_2034). */
+    private async closeGoalPrompt(p: Record<string, unknown>, timeoutMs: number): Promise<void> {
+        const target = typeof p.target === 'string' ? p.target : '';
+        const panes = (this.hub.currentSnapshot() as { panes?: { pane_id: string; agent?: string; display_agent?: string }[] } | null)?.panes ?? [];
+        const pane = panes.find(x => x.pane_id === target);
+        if (!target.startsWith('codex-') && pane?.agent !== 'codex' && pane?.display_agent !== 'codex') return;
+        const r = (await this.client.call('agent.read', { target, source: 'visible', format: 'text' }, timeoutMs).catch(() => null)) as {
+            read?: { text?: unknown };
+        } | null;
+        if (typeof r?.read?.text !== 'string' || !goalPromptOpen(r.read.text)) return;
+        await this.client.call('agent.send_keys', { target, keys: ['esc'] }, timeoutMs).then(
+            () => new Promise(done => setTimeout(done, 400)),
+            () => undefined
+        );
     }
 
     /**
@@ -3807,6 +3829,10 @@ export class HerdrService {
             const list = this.groups.set(p.tab_id, null);
             this.hub.notify({ type: 'groups', groups: list });
         }
+        if (!others.length && p.tab_id in this.later.list()) {
+            const tabs = this.later.set(p.tab_id, null);
+            this.hub.notify({ type: 'later', tabs });
+        }
         if (agent && session) {
             for (const c of this.archive.list()) if (c.agent === agent && c.session === session) this.archive.remove(c.id);
             this.archive.hide(agent, session);
@@ -3909,8 +3935,10 @@ export class HerdrService {
                     this.sleepBusy.delete(c.pane.pane_id);
                     n++;
                 } catch (err) {
+                    // Whatever kept it awake, it keeps its turn from the others:
+                    // four chats that could never sleep took all four of every sweep.
+                    this.sleepBusy.set(c.pane.pane_id, now);
                     if (err instanceof HerdrRpcError && err.code === 'busy') {
-                        this.sleepBusy.set(c.pane.pane_id, now);
                         console.log(`[herdr] ${c.pane.pane_id} stays awake for now: ${err.message}`);
                         continue;
                     }
@@ -5188,6 +5216,17 @@ export function herdrGroupsForGo(groups: unknown): boolean {
     return true;
 }
 
+/**
+ * go-bridge: the later tabs map the Go server wrote, sent on to every client
+ * on /ws/herdr.
+ */
+export function herdrLaterForGo(tabs: unknown): boolean {
+    if (!service) return false;
+    service.later.replace(tabs);
+    service.hub.notify({ type: 'later', tabs: service.later.list() });
+    return true;
+}
+
 /** open-url's page in this computer's Chrome (B100): null when the Chrome
  *  Relay is not connected. chrome-live keeps the tab for a viewer of
  *  /ws/chrome; herdr on Go asks here too (go-bridge(herdr-chrome-open)). */
@@ -5901,6 +5940,35 @@ export function registerHerdrRoutes(app: Application, options: HerdrOptions): vo
         return res.json({ groups: next });
     });
 
+    // Chats put off until later on this computer, shared across desktop, iOS,
+    // and Android; each change (and expiry) goes out on /ws/herdr.
+    app.get('/api/herdr/later', (_req: Request, res: Response) => {
+        res.json({ tabs: svc.later.list() });
+    });
+
+    app.put('/api/herdr/later', (req: Request, res: Response) => {
+        const b = (req.body ?? {}) as Record<string, unknown>;
+        if ('tabs' in b) {
+            if (!b.tabs || typeof b.tabs !== 'object' || Array.isArray(b.tabs)) {
+                return res.status(400).json({ error: { code: 'bad_request', message: 'tabs must be an object' } });
+            }
+            const tabs = svc.later.setAll(b.tabs);
+            svc.hub.notify({ type: 'later', tabs });
+            return res.json({ tabs });
+        }
+        const tab = typeof b.tab === 'string' ? b.tab.trim() : '';
+        if (!tab) {
+            return res.status(400).json({ error: { code: 'bad_request', message: 'tab or tabs is required' } });
+        }
+        const until = b.until;
+        if (until !== undefined && until !== null && until !== false && (typeof until !== 'number' || !Number.isFinite(until))) {
+            return res.status(400).json({ error: { code: 'bad_request', message: 'until must be a unix ms number or null' } });
+        }
+        const tabs = svc.later.set(tab, until as number | null | false | undefined);
+        svc.hub.notify({ type: 'later', tabs });
+        res.json({ tabs });
+    });
+
     // The phone's Live Activity: its push token, while the activity lasts.
     app.put('/api/herdr/live-activity', (req: Request, res: Response) => {
         const token = typeof req.body?.token === 'string' ? req.body.token.toLowerCase() : '';
@@ -6007,7 +6075,7 @@ export function registerHerdrRoutes(app: Application, options: HerdrOptions): vo
         const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
         const agent = str(b.agent);
         if (agent && !(HERDR_AGENT_KINDS as readonly string[]).includes(agent)) {
-            return res.status(400).json({ error: { code: 'bad_request', message: 'agent is claude, codex, pi, omp, amp, opencode, devin, agy or grok' } });
+            return res.status(400).json({ error: { code: 'bad_request', message: 'agent is claude, codex, pi, omp, amp, opencode, devin, hermes, agy or grok' } });
         }
         await svc.ensureOnline();
         if (!svc.hub.isOnline()) return res.status(502).json({ error: { code: 'herdr_unavailable', message: svc.hub.whyOffline() || 'herdr is not running' } });
@@ -7032,6 +7100,7 @@ function serveEvents(svc: HerdrService, ws: WebSocket, phone: boolean, deltas: b
     initial.forEach(send);
     send({ type: 'pins', tabs: svc.pins.list(), workspaces: svc.pins.listWorkspaces() });
     send({ type: 'groups', groups: svc.groups.list() });
+    send({ type: 'later', tabs: svc.later.list() });
     send({ type: 'archived', count: svc.archivedCount() });
     send(svc.migrateMessage());
     svc.hub.kick();

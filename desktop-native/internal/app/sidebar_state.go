@@ -22,6 +22,7 @@ type sbState struct {
 	bg     bgRunShelf               // ux_bg_runs.go: tucked metadata.personalRun sessions
 	foot   map[sbFootKey]*sbFootFit // sx_sidebar.go: the footers' pills, icons alone when they do not fit
 	footIn *sbFootFit
+	quota  quotaGlance     // quota_glance.go: what is left on each account, in the foot
 	fresh  map[string]bool // sb_fresh.go: chats made by a project's +, untouched so far
 	inited bool
 
@@ -578,6 +579,7 @@ type sbMeta struct {
 
 	hasTeamChannel      bool
 	hasBotLane          bool // a bot room member's hidden thread
+	hasAgentSide        bool // a side chat about a coding agent's session
 	isCronTruthy        bool
 	hasPersonalRun      bool
 	personalRunFollowUp bool
@@ -624,6 +626,7 @@ func sbThreadMeta(t *api.Thread) sbMeta {
 		ShowHiddenFiles bool            `json:"showHiddenFiles"`
 		TeamChannel     json.RawMessage `json:"teamChannel"`
 		BotLane         json.RawMessage `json:"botLane"`
+		SideChat        json.RawMessage `json:"sideChat"`
 		PersonalRun     json.RawMessage `json:"personalRun"`
 		SnoozedUntil    string          `json:"snoozedUntil"`
 		SnoozeReason    string          `json:"snoozeReason"`
@@ -673,6 +676,9 @@ func sbThreadMeta(t *api.Thread) sbMeta {
 		}
 		if bl := bytes.TrimSpace(raw.BotLane); len(bl) > 0 && !bytes.Equal(bl, jsonNullBytes) {
 			m.hasBotLane = true
+		}
+		if sc := bytes.TrimSpace(raw.SideChat); len(sc) > 0 && !bytes.Equal(sc, jsonNullBytes) {
+			m.hasAgentSide = true
 		}
 		if prRaw := bytes.TrimSpace(raw.PersonalRun); len(prRaw) > 0 &&
 			!bytes.Equal(prRaw, jsonNullBytes) &&

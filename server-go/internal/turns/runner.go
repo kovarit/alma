@@ -21,7 +21,6 @@ import (
 	"math"
 	"net/http"
 	"os"
-	"regexp"
 	"runtime"
 	"runtime/debug"
 	"slices"
@@ -45,6 +44,7 @@ import (
 	"github.com/yetone/alma/server-go/internal/compaction"
 	"github.com/yetone/alma/server-go/internal/hermes"
 	"github.com/yetone/alma/server-go/internal/jsonx"
+	"github.com/yetone/alma/server-go/internal/lazyre"
 	"github.com/yetone/alma/server-go/internal/llmsession"
 	"github.com/yetone/alma/server-go/internal/nodebridge"
 	"github.com/yetone/alma/server-go/internal/providers"
@@ -201,6 +201,9 @@ type Runner struct {
 	RollbackReplacement func(ctx context.Context, threadID, targetID, replacementID string) *jsonx.Object
 	LocalRetry          func(ctx context.Context, threadID string, st nodebridge.TurnRetryState) (*nodebridge.TurnPrepareResponse, string)
 	RetakeGen           func(threadID, oldTurn, newTurn string) bool
+	// NextModel (fallback.go) is the model a generation of threadID goes on
+	// with when the last of tried failed for good; "" none.
+	NextModel func(ctx context.Context, threadID string, tried []string) string
 	// PushCall (lifecycle endgame F4, finishpush.go): a turn's finish or end
 	// state as a push on the bridge socket (threads.Service.PushTurnCall).
 	PushCall func(ctx context.Context, call string, body, out any) error
@@ -261,6 +264,9 @@ type Runner struct {
 	// background turn, whose Task and run_script stay in Node (the tools
 	// they run inside are held to the gate there).
 	PersonalHeld func(ctx context.Context, threadID, source string) bool
+	// ToolsList (PM-502) is every tool a thread may call (GET
+	// /api/tools/list's body), for a script's listTools(); ok false: Node's.
+	ToolsList func(ctx context.Context, threadID string) (body []byte, ok bool)
 	// TaskResolve is the Task call's input resolution in Go
 	// (taskresolve.Resolver): errText is the error Node's Task throws, and
 	// ErrTaskResolveNode (or any error) hands the call to Node. nil: the
@@ -506,7 +512,7 @@ func (r *Runner) dbModelWith(p *nodebridge.TurnPrepareResponse, fetch providerut
 			m = ap.LanguageModel(p.ModelID)
 		case "openai-responses":
 			// createOpenAI({apiKey, baseURL, headers}).responses(modelId).
-			m = openai.New(openai.Settings{APIKey: apiKey, BaseURL: base, Fetch: fetch, Headers: sdkH}).Responses(p.ModelID)
+			m = ResponsesModel(openai.Settings{APIKey: apiKey, BaseURL: base, Fetch: fetch, Headers: sdkH}, p.ModelID)
 		default:
 			// server.ts's createOpenAICompatible, with includeUsage and
 			// wrapFetchWithStreamUsageFallback(wrapFetchWithCacheControlFallback(…))
@@ -536,7 +542,7 @@ func (r *Runner) dbModelWith(p *nodebridge.TurnPrepareResponse, fetch providerut
 		// .responses explicitly, the rest openai(modelId) — also Responses in
 		// @ai-sdk/openai 4. (Node's prepare built its own model, so it already
 		// logged "[openai] Using Responses API".)
-		m = openai.New(openai.Settings{APIKey: apiKey, BaseURL: base, Fetch: fetch}).Responses(p.ModelID)
+		m = ResponsesModel(openai.Settings{APIKey: apiKey, BaseURL: base, Fetch: fetch}, p.ModelID)
 	case "anthropic":
 		// createAnthropic({apiKey, baseURL: baseURL || undefined, headers}).
 		s := anthropic.Settings{APIKey: apiKey, Fetch: fetch, Headers: map[string]string{"anthropic-beta": anthropicBetaHeader}}
@@ -769,7 +775,7 @@ func (r *Runner) startWith(pp *nodebridge.TurnPrepareResponse, err error, claim 
 	if len(p.InsertOptions) > 0 && string(p.InsertOptions) != "null" {
 		t.insertOpts = append([]byte(nil), p.InsertOptions...) // rowlocal.go's shadow
 	}
-	if p.Retry != nil && (p.Retry.Attempt > 0 || p.Retry.Empty > 0) {
+	if p.Retry != nil && (p.Retry.Attempt > 0 || p.Retry.Empty > 0 || p.Retry.Model != "") {
 		// An outer retry broadcast `generation_retry` before starting this
 		// attempt; clear it as soon as the retry streams real output.
 		t.retryShown.Store(true)
@@ -1636,6 +1642,7 @@ func (t *turn) stream() (*nodebridge.TurnOutcome, *nodebridge.TurnError) {
 		current = dropHollowAssistantModelMessages(stripUnpersistedResponseItemIDs(current, statelessKeys))
 		iterCtx, iterCancel := context.WithCancel(t.ctx)
 		wd := newWatchdog(p, iterCancel, t.userWait())
+		iterCtx = providers.WithLocalModelNotice(iterCtx, wd.localModel)
 		t.mu.Lock()
 		t.wd = wd
 		t.mu.Unlock()
@@ -2504,6 +2511,17 @@ func (t *turn) turnSource() string {
 	return ""
 }
 
+// sentFromApp reports whether the user sent this turn in the app: it is
+// known to name no source, as a channel's turn, a scheduled task's and one
+// that resumes the thread do. The thread may be a channel's all the same,
+// and what the turn sends goes to the conversation, not to that chat
+// (ALMA_CHAT_ID; Discord: fan). A turn whose source is not told is not.
+func (t *turn) sentFromApp() bool {
+	nt := t.p.NativeTools
+	told := t.p.GoEntered != nil || nt != nil && (nt.BashGate != nil || nt.AskUser != nil)
+	return told && t.turnSource() == ""
+}
+
 // isChannelTurn reports whether this turn belongs to an external channel
 // conversation (either by its source or by a channel_mappings row).
 func (t *turn) isChannelTurn() bool {
@@ -2628,10 +2646,10 @@ func announcedNextStep(last *ai.StepResult) bool {
 }
 
 var (
-	announcedCN          = regexp.MustCompile(`^(?:我|让我)(?:这就|马上|立刻|立即|现在|先|来|去|开始|接着|继续)|^让我|^(?:这就|马上|立刻|立即)(?:去|来|开始|动手|处理)|^正在|^稍等`)
-	announcedEN          = regexp.MustCompile(`^(?:let me|let's|i'll|i will|i'm going to|i am going to|going to)(?: now| first| go| quickly)? (?:check|look|run|start|begin|investigate|fix|update|read|search|open|try|take|dig|inspect|review|test|write|create|add|implement|find|see|explore|examine|debug|verify|edit|modify|change|install|build|make|go|do|get|pull|fetch|analy[sz]e)\b`)
+	announcedCN          = lazyre.New(`^(?:我|让我)(?:这就|马上|立刻|立即|现在|先|来|去|开始|接着|继续)|^让我|^(?:这就|马上|立刻|立即)(?:去|来|开始|动手|处理)|^正在|^稍等`)
+	announcedEN          = lazyre.New(`^(?:let me|let's|i'll|i will|i'm going to|i am going to|going to)(?: now| first| go| quickly)? (?:check|look|run|start|begin|investigate|fix|update|read|search|open|try|take|dig|inspect|review|test|write|create|add|implement|find|see|explore|examine|debug|verify|edit|modify|change|install|build|make|go|do|get|pull|fetch|analy[sz]e)\b`)
 	announcedSignOff     = []string{"先到这", "先这样", "先停", "盯着", "关注", "留意", "等你", "等您", "让我知道"}
-	announcedConditional = regexp.MustCompile(`如果|要是|的话|是否|要不要|if |whether|would you|should i|want me`)
+	announcedConditional = lazyre.New(`如果|要是|的话|是否|要不要|if |whether|would you|should i|want me`)
 )
 
 // announcedLastClause is the text's last sentence, lower-cased, and that

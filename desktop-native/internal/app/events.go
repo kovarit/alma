@@ -31,6 +31,7 @@ func (a *App) handleEvent(ev api.Event) {
 	a.y2OnEvent(ev)   // y2_origin.go: generating_snapshot compacting, typing-indicator state
 	a.extOnEvent(ev)  // ext_live.go: a bot chat new to the list, with Show External Chats on
 	a.bdOnEvent(ev)   // bd_api.go: board_changed
+	a.memExtractOnEvent(ev)
 	a.lgOnEvent(ev)   // lg_page.go: legion_changed
 	if ev.Type == "lead_changed" || ev.Type == "legion_changed" {
 		a.leadRefreshAll()
@@ -609,11 +610,11 @@ func (a *App) pickModel() string { return a.pickModelFor(a.current) }
 // one down: kept, the chip read "Select model..." and every send went out
 // with a model that cannot answer.
 func (a *App) pickModelFor(threadID string) string {
-	if parentID, ok := ux34DraftParent(threadID); ok {
+	if base, ok := ux34DraftBase(threadID); ok {
 		if m := a.ux34DraftModel(threadID); a.modelUsable(m) {
 			return m
 		}
-		return a.pickModelFor(parentID)
+		return a.pickModelFor(base)
 	}
 	if threadID != "" {
 		if ts := a.states[threadID]; ts != nil && ts.data != nil && a.modelUsable(ts.data.Model) {
@@ -706,10 +707,13 @@ func (a *App) sendTo(threadID, text string) {
 			a.generating = map[string]bool{}
 		}
 		a.generating[threadID] = true
+		ux50Since[threadID] = time.Now() // the server's echo finds it generating already
 		ts.lastStreamAt = time.Now()
 	}
+	back, sent := a.held.hold(threadID) // send_hold.go
 	go func() {
-		err := sock.Send(a.ctx, typ, payload)
+		err := sock.SendWait(a.ctx, back, typ, payload)
+		sent()
 		if err != nil {
 			a.update(func() {
 				// The bubble never reached the server: removal with proof,
@@ -717,6 +721,7 @@ func (a *App) sendTo(threadID, text string) {
 				a.removeMessages(ts, []string{oid}, "rollback")
 				if !generating {
 					delete(a.generating, threadID)
+					delete(ux50Since, threadID)
 				}
 				// Graceful degradation: never drop the user's words on a blip.
 				if threadID != "" && strings.TrimSpace(a.draft[threadID]) == "" {
@@ -725,7 +730,10 @@ func (a *App) sendTo(threadID, text string) {
 					}
 					a.draft[threadID] = text
 				}
-				it := a.pushToast(toastError, i18n.T("chat.sendFailed", "Couldn't send message"), err.Error())
+				it := a.sendFailedToast(err)
+				if it == nil {
+					return
+				}
 				it.action = i18n.T("chat.loadRetry", "Retry")
 				it.onAction = func() {
 					if a.draft[threadID] == text {
@@ -792,8 +800,9 @@ func (a *App) stop(threadID string) {
 	if a.socket == nil {
 		return
 	}
-	sock := a.socket
-	go func() { _ = sock.Send(a.ctx, "stop_generation", map[string]any{"threadId": threadID}) }()
+	a.held.takeBack(threadID) // send_hold.go: a message still waiting for the server
+	send := a.ux34Sender(threadID, a.socket, "stop_generation", map[string]any{"threadId": threadID})
+	go func() { _ = send() }()
 }
 
 func (a *App) regenerate(threadID, assistantID string) {

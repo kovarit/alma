@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/yetone/alma/server-go/internal/herdrtranscript"
 	"github.com/yetone/alma/server-go/internal/jsonx"
+	"github.com/yetone/alma/server-go/internal/lazyre"
 )
 
 // HerdrCoreSource (core-source.ts): herdr-core and Herdr.app as the old
@@ -110,6 +110,9 @@ type CoreSource struct {
 	typing coreTyping
 	procs  procLoad
 
+	// What hc last answered Snapshot, parsed.
+	keptList, keptLayout keptAnswer
+
 	// view is view.json as seen() last read it.
 	view struct {
 		fi    os.FileInfo
@@ -141,6 +144,8 @@ func NewCoreSource(client CoreCaller, opts CoreSourceOptions) *CoreSource {
 		beforeLocalShell: opts.BeforeLocalShell,
 	}
 	s.typing.typedAt, s.typing.started, s.typing.shellScreens = map[string]float64{}, map[string]string{}, map[string]shellScreen{}
+	s.typing.startedAt, s.typing.piKeepers = map[string]float64{}, map[string]float64{}
+	s.typing.goalAsk = map[string]float64{}
 	s.home = opts.Home
 	if s.home == "" {
 		s.home, _ = os.UserHomeDir()
@@ -539,11 +544,12 @@ func (s *CoreSource) Snapshot() (*jsonx.Object, error) {
 	wg.Add(3)
 	go func() {
 		defer wg.Done()
-		list, listErr = s.client.Call("terminal.list", map[string]any{}, 5*time.Second)
+		list, listErr = s.callKept(&s.keptList, "terminal.list", map[string]any{})
 	}()
 	go func() {
 		defer wg.Done()
-		doc, _ = s.Layout()
+		r, _ := s.callKept(&s.keptLayout, "doc.get", map[string]any{"name": layoutDoc})
+		doc = objOf(r)
 	}()
 	go func() {
 		defer wg.Done()
@@ -564,7 +570,7 @@ func (s *CoreSource) Snapshot() (*jsonx.Object, error) {
 	}
 	for _, v := range raw {
 		if t := objOf(v); t != nil {
-			terminals = append(terminals, t)
+			terminals = append(terminals, t.Clone()) // the list is shared (keptAnswer)
 		}
 	}
 	last := map[string]float64{}
@@ -1060,7 +1066,7 @@ func (c *CoreClaude) treeOf(root int) []ProcStart {
 	return procs
 }
 
-var uuidRe = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+var uuidRe = lazyre.New(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 // codexUnderShells is codexUnderShells: on Windows, the Codexes under this
 // machine's terminals' shells, from the last process list.

@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -150,6 +151,46 @@ func TestHdcModelPickersNames(t *testing.T) {
 	}
 }
 
+// A host that lists what Claude Code's own /model has names an alias by the
+// version it runs: it is checked for that version only, and a configured
+// model it is isn't listed twice (X: @liukaybee).
+func TestHdcCheckedModelByVersion(t *testing.T) {
+	l := herdr.AgentLaunch{Models: []herdr.AgentModelOption{{ID: "opus", Label: "Opus 5.6"}, {ID: "sonnet", Label: "Sonnet 5.6"}, {ID: "claude-sonnet-5-5", Label: "Sonnet 5.5"},
+		{ID: "haiku", Label: "Haiku 4.5"}, {ID: "opusplan", Label: "Opus Plan Mode"}, {ID: "opus[1m]", Label: "Opus (1M context)"}}}
+	st := &herdr.AgentSettings{Configured: []string{"claude-opus-5-6", "claude-opus-5-5", "kiro/claude-opus-5-6"}}
+	cl := hdcClaudeModels(l, st)
+	var ids []string
+	for _, m := range cl.Models {
+		ids = append(ids, m.ID)
+	}
+	if want := []string{"opus", "sonnet", "claude-sonnet-5-5", "haiku", "opusplan", "opus[1m]", "claude-opus-5-5", "kiro/claude-opus-5-6"}; !slices.Equal(ids, want) {
+		t.Errorf("list %q, want %q", ids, want)
+	}
+	l = hdcClaudeModels(l, &herdr.AgentSettings{})
+	for _, c := range []struct{ cur, want string }{
+		{"claude-sonnet-5-6", "sonnet"},
+		{"claude-sonnet-5-5", "claude-sonnet-5-5"},
+		{"Sonnet 5.6", "sonnet"},
+		{"claude-sonnet-5-6-20260901", "sonnet"},
+		{"claude-haiku-4-5@20251001", "haiku"},
+		{"us.anthropic.claude-haiku-4-5-20251001-v1:0", "haiku"},
+		{"sonnet", "sonnet"},
+		// A version the host doesn't list is itself, never another.
+		{"claude-opus-5-5", "claude-opus-5-5"},
+		{"claude-sonnet-4-5-20250929", "claude-sonnet-4-5-20250929"},
+		{"claude-haiku-5-5", "claude-haiku-5-5"},
+	} {
+		if got := hdcCheckedModel(l, &herdr.AgentSettings{}, c.cur, true); got != c.want {
+			t.Errorf("checked(%q) = %q, want %q", c.cur, got, c.want)
+		}
+	}
+	// An alias pointed at a version is still the one checked.
+	to := &herdr.AgentSettings{Aliases: map[string]string{"opus": "claude-sonnet-4-5"}}
+	if got := hdcCheckedModel(hdcClaudeModels(l, to), to, "claude-sonnet-4-5", true); got != "opus" {
+		t.Errorf("pointed alias: %q", got)
+	}
+}
+
 // The running list checks the entry the model is: by its id, else the
 // alias a transcript names in full, else the model itself as Custom; a
 // remapped alias says where it goes.
@@ -177,6 +218,20 @@ func TestHdcCheckedModel(t *testing.T) {
 	}
 	if got := hdcCheckedModel(l, &herdr.AgentSettings{}, "OPUS", false); got != "opus" {
 		t.Errorf("codex case: %q", got)
+	}
+	// A host that names the alias itself isn't named over.
+	named := herdr.AgentLaunch{Models: []herdr.AgentModelOption{{ID: "sonnet", Label: "Sonnet · glm-4.6"}}}
+	if m := hdcClaudeModels(named, st).Model("sonnet"); m == nil || m.Label != "Sonnet · glm-4.6" {
+		t.Errorf("alias named twice: %+v", m)
+	}
+	// A `modelPicker` that replaces the built-in rows is the whole list; the
+	// model in use is still checked, as Custom.
+	only := herdr.AgentLaunch{Models: []herdr.AgentModelOption{{ID: "glm-5.2", Label: "GLM 5.2"}, {ID: "qwen-4"}}}
+	if cl := hdcClaudeModels(only, st); len(cl.Models) != 2 || cl.Models[0].Label != "GLM 5.2" {
+		t.Errorf("replaced list: %+v", cl.Models)
+	}
+	if got := hdcCheckedModel(hdcClaudeModels(only, st), st, "kimi-k3", true); got != "kimi-k3" {
+		t.Errorf("checked in a replaced list: %q", got)
 	}
 	// With no list from the host, Claude Code's own aliases.
 	if cl := hdcClaudeModels(herdr.AgentLaunch{}, &herdr.AgentSettings{}); cl.Model("opus") == nil || cl.Model("haiku") == nil {

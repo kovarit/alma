@@ -142,6 +142,7 @@
 "Connected · Direct" = "已连接 · 直连";
 "Connected · Local network" = "已连接 · 局域网直连";
 "Connected · Direct over Tailscale" = "已连接 · Tailscale 直连";
+"Connected · Direct over VPN" = "已连接 · 虚拟局域网直连";
 "Connected · Direct over the internet" = "已连接 · 外网直连";
 "Connected · Via relay" = "已连接 · 经中继";
 "Connecting to your Mac…" = "正在连接你的 Mac…";
@@ -310,6 +311,7 @@
 "Loading…" = "正在加载…";
 "Local network" = "局域网";
 "Direct over Tailscale" = "Tailscale 直连";
+"Direct over VPN" = "虚拟局域网直连";
 "Direct over the internet" = "外网直连";
 "Lock" = "锁定";
 "Lock computer" = "锁定电脑";
@@ -1251,9 +1253,9 @@
 /* Settings → Advanced → Connection route (RoutePreference). */
 "Connection route" = "连接线路";
 "Automatic" = "自动";
-"Skip Tailscale" = "不走 Tailscale";
-"Tailscale only" = "只走 Tailscale";
-"Tailscale only: the Mac didn't answer on its Tailscale address. Check that Tailscale is on, on the phone and on the Mac." = "只走 Tailscale：Mac 的 Tailscale 地址没有应答。请确认手机和 Mac 上的 Tailscale 都已打开。";
+"Skip Tailscale / VPN" = "不走 Tailscale / VPN";
+"Tailscale / VPN only" = "只走 Tailscale / VPN";
+"Tailscale / VPN only: the computer didn't answer on its Tailscale or VPN address. Check that the VPN is on, on the phone and on the computer." = "只走 Tailscale / VPN：电脑的 Tailscale 或虚拟局域网地址没有应答。请确认手机和电脑上的 VPN 都已打开。";
 "Relay only" = "仅中继";
 "Send to" = "发送到";
 
@@ -1428,6 +1430,9 @@
 "Couldn't forget the chat" = "无法忘记对话";
 "Couldn't forget the chats" = "无法忘记这些对话";
 "Forget All" = "全部忘记";
+"Not everything was read, so some chats may be missing." = "没有全部读完，可能还有对话没找出来。";
+"Only names were searched. Update Alma on that computer to search what was said." = "只搜索了名称。要搜索对话内容，请先更新那台电脑上的 Alma。";
+"Only names were searched: the computer didn't answer." = "只搜索了名称：电脑没有响应。";
 "Forget %lld archived chats?" = "忘记这 %lld 个已归档的对话？";
 "Their sessions stay on the computer." = "它们的会话仍保留在电脑上。";
 "Couldn't archive the chat" = "无法归档对话";
@@ -1487,6 +1492,8 @@
 "%@ · %lld chats" = "%1$@ · %2$lld 个对话";
 "%lld waiting on you, %lld finished" = "%1$lld 个等你处理，%2$lld 个已完成";
 "Allow Bash Command?" = "允许执行这条命令？";
+"Allow ACP Tool Permission?" = "允许执行这一步？";
+"Allow run_script (programmatic tool calling)?" = "允许运行这段脚本？";
 
 /* Fit to phone screen (remote desktop) */
 "Fit to phone screen" = "适配手机屏幕";
@@ -1841,6 +1848,7 @@
 "Text Size" = "文字大小";
 "Small" = "小";
 "Standard" = "标准";
+"Speed" = "速度";
 "Large" = "大";
 "Extra Large" = "特大";
 "Reasoning effort, %@" = "推理强度，%@";
@@ -2057,6 +2065,7 @@
 "Upstream error (%lld) · retrying (%lld/%lld)…" = "上游返回 %1$lld，正在第 %2$lld/%3$lld 次重试…";
 "%@ · retrying in %llds (%lld/%lld)…" = "%1$@，%2$lld 秒后重试（第 %3$lld/%4$lld 次）…";
 "%@ · retrying (%lld/%lld)…" = "%1$@，正在第 %2$lld/%3$lld 次重试…";
+"%@ · switching to %@…" = "%1$@，换用 %2$@…";
 
 /* Project chat sort order */
 "Project Chat Order" = "项目聊天排序";
@@ -2183,6 +2192,10 @@
 "Profile" = "资料";
 "Save Profile" = "保存配置";
 "Save SOUL" = "保存 SOUL";
+"Saved" = "已保存";
+"SOUL saved" = "SOUL 已保存";
+"Who it talks with (USER.md)" = "聊天对象（USER.md）";
+"Their name, how to address them… Empty: your own profile." = "对方的名字、怎么称呼…留空就用你自己的资料。";
 "Delete Bot" = "删除机器人";
 "The bot profile and memberships will be removed." = "将删除该机器人的配置和群聊成员关系。";
 "It leaves its rooms and group chats. Its 1:1 chat stays in your threads." = "它会退出所在的房间和群聊。与它的私聊仍保留在你的对话中。";
@@ -2259,6 +2272,10 @@
 "Expression" = "表情";
 "Color" = "颜色";
 "Randomize" = "随机";
+"Photo" = "图片";
+"Choose Photo" = "选择图片";
+"This picture can't be read" = "这张图片无法读取";
+"Update Alma on your computer to give a bot a picture." = "更新电脑上的 Alma 后才能给机器人设置图片。";
 "Custom emoji (optional)" = "自定义表情符号（可选）";
 "Orb" = "圆球";
 "Squircle" = "方圆";
@@ -2397,3 +2414,23 @@
 "Reload the extension once" = "把扩展重新加载一次";
 "Press the reload button on Alma's card. After that it updates by itself." = "点一下 Alma 卡片上的重新加载按钮，以后它会自动更新。";
 "Open this chat in Alma on your computer: the steps and the folder are there." = "在电脑上打开 Alma 里的这个对话，那里有安装步骤和要拖的文件夹。";
+"Coding Agents" = "编程智能体";
+"Not Installed" = "未安装";
+"Update" = "更新";
+"Updating" = "更新中";
+"Install" = "安装";
+"Installing" = "安装中";
+"Couldn't reach the download server" = "连不上下载服务器";
+"Check the computer's internet connection or proxy, then try again." = "请检查电脑的网络或代理设置，然后重试。";
+"%@ isn't available in your region" = "%@ 在你所在的地区不可用";
+"Its download was refused where the computer is." = "电脑所在的地区拒绝了下载。";
+"The download was damaged" = "下载的文件损坏了";
+"This usually passes. Try again." = "通常重试一次就好。";
+"Not enough disk space" = "磁盘空间不足";
+"Free up some space on the computer, then try again." = "请在电脑上腾出一些空间，然后重试。";
+"Alma couldn't write the files" = "Alma 没法写入文件";
+"A folder on the computer isn't writable." = "电脑上有个文件夹不可写。";
+"It took too long" = "耗时太久了";
+"The connection may be slow. Try again." = "网络可能比较慢，请重试。";
+"This computer isn't supported yet" = "暂不支持这台电脑";
+"Something the installer needs is missing" = "缺少安装所需的组件";

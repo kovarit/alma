@@ -65,8 +65,10 @@ type hdsCtxMenu struct {
 	permPane *herdr.Pane
 	// snoozedPane is set when the row's pane is currently snoozed/scheduled to resume.
 	snoozedPane *herdr.Pane
-	// snoozePaneID is a non-snoozed pane that can be manually snoozed from the menu.
-	snoozePaneID string
+	// laterTabID is the tab id offered for Later in the context menu; laterUntil > 0
+	// when the tab is currently in Later.
+	laterTabID string
+	laterUntil int64
 	// moveTui is the tab's Herdr Core pane when the herdr TUI runs beside
 	// it, so its chat can move back there (hds_move_tui.go).
 	moveTui string
@@ -105,6 +107,7 @@ type hdsState struct {
 	mergeFor           *App
 	sideHold           int
 	ob                 hdsOnboardState
+	versions           hdsAgentVersions
 	// migrateClosed: the hosts whose note about moving into Herdr Core
 	// the user closed (hds_migrate.go), read once from the prefs.
 	migrateClosed map[string]bool
@@ -187,8 +190,8 @@ type hdsState struct {
 	// "status" what needs you first, "name".
 	spaceSort                                   string
 	deckDX                                      float32
-	workingFolded, settledFolded, snoozedFolded bool
-	pinTab, pinSec                              string
+	workingFolded, settledFolded, snoozedFolded, laterFolded bool
+	pinTab, pinSec                                           string
 	// Pinned chats and workspaces (hds_pinned.go): per host, the tab/workspace
 	// ids in pin order, kept here only for a host whose Alma doesn't keep them;
 	// pinMoved / pinWsMoved are the hosts whose old local pins went up to Alma.
@@ -197,6 +200,11 @@ type hdsState struct {
 	pinnedWs     map[string][]string
 	pinWsMoved   map[string]bool
 	pinnedFolded bool
+	// Later chats (hds_later.go): local fallback per host, migration flag, and
+	// the map currently active while drawing rows inside hdsLaterSection.
+	later       map[string]map[string]int64
+	laterMoved  map[string]bool
+	laterRowMap map[string]int64
 	// Thread groups (hds_groups.go): local fallback map per host and
 	// collapsed group IDs per host.
 	groups          map[string]map[string]herdr.ThreadGroup
@@ -227,6 +235,9 @@ type hdsState struct {
 	ctxShown   hdsCtxMenu
 	ctxPres    presence
 	ctxSubOpen string
+
+	ctxCoyote subCoyoteState // the way to its open submenu (ux_principles.go)
+
 	drag       *hdsDrag
 	dragged    time.Time // a drop's click is not an open
 	// split is a row pressed, maybe dragged out beside a chat
@@ -253,7 +264,9 @@ type hdsState struct {
 	newWsBusy              bool
 	newWsErr               string
 	newWsStore             *herdr.Store
-	newWsDirs              []string // more folders (hds_folders.go)
+	newWsMachine           string      // the ssh computer it is made on; "" for the store's
+	ssh                    hdsMachines // hds_machines.go
+	newWsDirs              []string    // more folders (hds_folders.go)
 	newWsDirIn             string
 	newWsDirsOpen          bool
 	folders                hdsFolders           // hds_folders.go
@@ -344,6 +357,7 @@ func (a *App) hdsConnect(base string) {
 		a.hds.notifier = herdr.StartNotifier(reg,
 			func(al herdr.Alert) { a.update(func() { a.hdsAlert(al) }) },
 			func(n int) { a.update(func() { a.hdsBadge(n) }) })
+		a.ux22WatchAgents(reg.Store(herdr.LocalHostID))
 		a.updRestoreArm()
 		a.updRestoreStep()
 	})
@@ -683,7 +697,7 @@ func (a *App) hdsShortcuts(c *ui.Context) {
 func (a *App) hdsAlmaUnread() int {
 	n := 0
 	for id, on := range a.unread {
-		if on && a.threadByID(id) != nil && !a.suppressLeadChildUnread(id) {
+		if on && a.threadSets().listed[id] && !a.suppressLeadChildUnread(id) {
 			n++
 		}
 	}

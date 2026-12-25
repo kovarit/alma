@@ -28,7 +28,6 @@ import (
 	"os"
 	osexec "os/exec"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -38,6 +37,7 @@ import (
 	"github.com/yetone/alma/server-go/internal/dbrow"
 	"github.com/yetone/alma/server-go/internal/embeddings"
 	"github.com/yetone/alma/server-go/internal/jsonx"
+	"github.com/yetone/alma/server-go/internal/lazyre"
 	"github.com/yetone/alma/server-go/internal/memplatform"
 	"github.com/yetone/alma/server-go/internal/nodebridge"
 	"github.com/yetone/alma/server-go/internal/store"
@@ -92,12 +92,13 @@ var RunPeople = runPeople
 
 // AfterTurn runs the extraction and returns finalizeTurn's metadata patch
 // {memoryExtracted, memoryExtractedAt, createdMemories?, deletedMemories?},
-// written even when the extraction skipped; nil when no model could be asked,
-// which used to mark the message as extracted all the same (Discord: fan).
+// written even when the extraction skipped; nil when no model could be asked
+// or none answered, which used to mark the message as extracted all the same
+// (Discord: fan, Freedom).
 func (s *Service) AfterTurn(ctx context.Context, in TurnMemory) (*jsonx.Object, error) {
 	// The extraction's model calls name the turn's chat as x-session-id.
 	created, deleted, err := s.summarizeAndStore(toolgen.WithSession(ctx, in.ThreadID), in)
-	if errors.Is(err, errNoMemoryModel) {
+	if errors.Is(err, errNoMemoryModel) || errors.Is(err, errNotExtracted) {
 		return nil, nil
 	}
 	if err != nil {
@@ -155,9 +156,9 @@ type memoryRun struct {
 
 // hostZoneName is a zone Go's tzdata reads as ICU does (threadshttp's
 // zoneName).
-var hostZoneName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+){0,2}$`)
+var hostZoneName = lazyre.New(`^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+){0,2}$`)
 
-var idMarker = regexp.MustCompile(`\[id:(\d+)\]`)
+var idMarker = lazyre.New(`\[id:(\d+)\]`)
 
 func (s *Service) summarizeAndStore(ctx context.Context, in TurnMemory) (created, deleted []extracted, err error) {
 	if s.Gen == nil || in.Messages == nil {
@@ -350,7 +351,28 @@ func (s *Service) summarizeAndStore(ctx context.Context, in TurnMemory) (created
 	}
 	ownerHint += memoryLanguageLine(lang)
 	log.Printf("[ToolModel] Starting memory extraction for thread %s with model: %s", in.ThreadID, model)
-	run.extract(ctx, conversation, ownerHint, recent)
+	err = run.extract(ctx, conversation, ownerHint, recent)
+	if err == nil {
+		s.extractWorked()
+		return run.created, run.deleted, nil
+	}
+	if ctx.Err() != nil {
+		return nil, nil, errNotExtracted // stopped, which says nothing of the model
+	}
+	// The tool model can't: the model the chat itself runs on, once.
+	chosen, failed := chosenToolModel(db), err
+	stoodIn := ""
+	if pid, mid, ok := s.Gen.ChatModel(ctx, in.ThreadID, in.MessageID); ok && pid+":"+mid != model {
+		log.Printf("[Memory] Asking the chat's own model instead: %s:%s", pid, mid)
+		run.pid, run.mid = pid, mid
+		if err = run.extract(ctx, conversation, ownerHint, recent); err == nil {
+			stoodIn = pid + ":" + mid
+		}
+	}
+	s.extractFailed(chosen, model, stoodIn, failed)
+	if err != nil {
+		return nil, nil, errNotExtracted
+	}
 	return run.created, run.deleted, nil
 }
 
@@ -375,15 +397,16 @@ func uiText(parts []any) (string, bool) {
 	return strings.Join(texts, "\n"), true
 }
 
-// extract is summarizeAndStoreMemories from its first model request on.
-func (r *memoryRun) extract(ctx context.Context, conversation, ownerHint string, recent []TurnMessage) {
+// extract is summarizeAndStoreMemories from its first model request on. Its
+// error is that request's: nothing was read.
+func (r *memoryRun) extract(ctx context.Context, conversation, ownerHint string, recent []TurnMessage) error {
 	text, ok, err := r.s.Gen.Text(ctx, r.pid, r.mid, memorySummarizationPrompt+ownerHint, "Extract memories from this conversation:\n\n"+conversation, toolgen.Usage{})
 	if err == nil && !ok {
-		err = errors.New("tool model unavailable")
+		err = errModelGone
 	}
 	if err != nil {
 		log.Printf("[Memory] Error summarizing and storing memories: %v", err)
-		return
+		return err
 	}
 	response := jsonx.TrimJS(text)
 	log.Printf("[Memory] LLM response: %s", response)
@@ -417,9 +440,10 @@ func (r *memoryRun) extract(ctx context.Context, conversation, ownerHint string,
 		}
 	}
 	r.cleanupTemporary(ctx, conversation)
+	return nil
 }
 
-var arraySpan = regexp.MustCompile(`\[[\s\S]*\]`)
+var arraySpan = lazyre.New(`\[[\s\S]*\]`)
 
 // parseMemoryResponse is summarizeAndStoreMemories' parseMemoryResponse.
 func parseMemoryResponse(text string) []memoryOp {
@@ -563,7 +587,7 @@ func (r *memoryRun) deleteMemory(ctx context.Context, id string) (bool, error) {
 	return n > 0, err
 }
 
-var indexSpan = regexp.MustCompile(`\[[\d,` + jsSpace + `]*\]`)
+var indexSpan = lazyre.New(`\[[\d,` + jsSpace + `]*\]`)
 
 // jsSpace is JavaScript's \s inside a character class.
 const jsSpace = `\t\n\v\f\r \x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}\x{feff}`
@@ -628,7 +652,7 @@ func (r *memoryRun) prompt(ctx context.Context, prompt string) (string, error) {
 	return text, err
 }
 
-var personEntry = regexp.MustCompile(`(?s)^PERSON:([^:]+):\s*(.+)$`)
+var personEntry = lazyre.New(`(?s)^PERSON:([^:]+):\s*(.+)$`)
 
 func (r *memoryRun) personOp(ctx context.Context, op memoryOp) {
 	m := personEntry.FindStringSubmatch(jsonx.TrimJS(op.content))
@@ -732,7 +756,7 @@ func memoryAnchors(msgs []TurnMessage) []any {
 	return out
 }
 
-var objectSpan = regexp.MustCompile(`\{[\s\S]*\}`)
+var objectSpan = lazyre.New(`\{[\s\S]*\}`)
 
 // addOp is the ADD branch: generateEmbedding, then addMemoryWithLLMDedup.
 func (r *memoryRun) addOp(ctx context.Context, op memoryOp, anchors []any) error {
@@ -805,7 +829,7 @@ Respond with ONLY a JSON object:
 
 Prefer keeping the store clean: when the new memory adds no genuinely new information, mark it a duplicate.`
 
-var lazyArraySpan = regexp.MustCompile(`\[[\s\S]*?\]`)
+var lazyArraySpan = lazyre.New(`\[[\s\S]*?\]`)
 
 // cleanupTemporary is cleanupTemporaryMemories.
 func (r *memoryRun) cleanupTemporary(ctx context.Context, conversation string) {

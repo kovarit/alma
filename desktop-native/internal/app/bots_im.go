@@ -7,9 +7,10 @@ package app
 // list (chatview_list.go).
 
 import (
-	"regexp"
+	"encoding/json"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -18,6 +19,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 	"github.com/yetone/alma/desktop-native/internal/api"
 	"github.com/yetone/alma/desktop-native/internal/i18n"
+	"github.com/yetone/alma/desktop-native/internal/lazyre"
 	"github.com/yetone/alma/desktop-native/internal/theme"
 )
 
@@ -88,14 +90,42 @@ func (a *App) botIMSenderOf(ts *threadState, m *api.Message) botIMSender {
 	if m.Role() == "user" {
 		return botIMSender{key: "self", self: true}
 	}
-	var ba api.BotAuthorMeta
-	if m.Metadata.Get("botAuthor", &ba) && (ba.Name != "" || ba.BotID != "") {
-		return botIMSenderOfMeta(ba)
+	if raw := m.Metadata.Extra["botAuthor"]; len(raw) > 0 {
+		if s := botIMSenderOfRaw(raw); s.key != "" {
+			return s
+		}
 	}
 	if b := a.botDMFor(ts.id); b != nil {
 		return botIMSenderOfMeta(botAuthorMetaOf(b))
 	}
 	return botIMSender{key: "bot"}
+}
+
+// botIMSenders keeps the sender each botAuthor names, by its JSON: a room's
+// few bots stamp every message, and the stream asks each frame. A botAuthor
+// that names nobody is kept as the zero sender.
+var botIMSenders = struct {
+	sync.Mutex
+	m map[string]botIMSender
+}{m: map[string]botIMSender{}}
+
+// botIMSenderOfRaw is metadata.botAuthor as the stream's sender, the zero
+// one when it names nobody.
+func botIMSenderOfRaw(raw json.RawMessage) botIMSender {
+	botIMSenders.Lock()
+	defer botIMSenders.Unlock()
+	s, ok := botIMSenders.m[string(raw)]
+	if !ok {
+		var ba api.BotAuthorMeta
+		if json.Unmarshal(raw, &ba) == nil && (ba.Name != "" || ba.BotID != "") {
+			s = botIMSenderOfMeta(ba)
+		}
+		if len(botIMSenders.m) >= 256 {
+			clear(botIMSenders.m)
+		}
+		botIMSenders.m[string(raw)] = s
+	}
+	return s
 }
 
 // botIMSenderOfMeta is a BotAuthorMeta as the stream's sender.
@@ -265,6 +295,7 @@ func (a *App) botIMChat(c *ui.Context, p *theme.Palette, ts *threadState) {
 	}
 	msgs := a.y2VisibleMsgs(ts, ts.data.Messages)
 	pane := ui.Box(c.Key("bot-im-pane")).Grow(1).MinWidth(0)
+	a.cmpNoteFree(pane)            // composer_expand.go
 	a.mpThreadFade(c, pane, ts.id) // mp_messages.go
 	pane.Children(func() {
 		a.botIMList(c, p, ts, msgs)
@@ -404,6 +435,7 @@ func (a *App) botIMRowView(c *ui.Context, p *theme.Palette, ts *threadState, r *
 				// its column on the group's head only.
 				slot := ui.Box(c.Key("im-av")).Width(botIMAvatar).Shrink(0)
 				if r.head {
+					a.botPicNeed(r.s.avatar)
 					slot.Children(func() {
 						botAvatar(c.Key("av"), p, r.s.avatar, r.s.color, botIMSeed(r.s), botIMAvatar, false)
 					})
@@ -574,10 +606,10 @@ func botIMMarkerComing(m *api.Message, pt *api.Part) bool {
 // (Discord: xssuper). An HTML tag counts too: a model's stray "</p>" at the
 // end of a reply is HTML the chat list's Markdown drops, and plain text
 // drew it as typed (X: @MindfulReturn).
-var botIMMarkdownRe = regexp.MustCompile(`(?m)^\s*\|.*\|\s*$|` + "`" + `|\]\(|\*\*|__|~~|</?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?/?>|^\s{0,3}(?:#{1,6}\s|[-*+]\s|\d+[.)]\s|>)`)
+var botIMMarkdownRe = lazyre.New(`(?m)^\s*\|.*\|\s*$|` + "`" + `|\]\(|\*\*|__|~~|</?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?/?>|^\s{0,3}(?:#{1,6}\s|[-*+]\s|\d+[.)]\s|>)`)
 
 // botIMTableRe: a Markdown table's delimiter row, "|---|:--:|".
-var botIMTableRe = regexp.MustCompile(`(?m)^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$`)
+var botIMTableRe = lazyre.New(`(?m)^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$`)
 
 // botIMBodyPct is how wide a message's bubble may grow, in percent of the
 // stream: 72, as a messenger's, but a bot's reply that carries a table

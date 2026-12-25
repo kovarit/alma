@@ -1034,6 +1034,7 @@ struct ThreadsView: View {
                 .computerCover(item: $tabDesktop) { desktop in
                     ComputerSheet(live: desktop) { tabDesktop = nil }
                 }
+                .cut()
             } else if split {
                 NavigationSplitView(columnVisibility: columnsShown) {
                     Group {
@@ -1083,6 +1084,7 @@ struct ThreadsView: View {
                 // The list stays beside the page, in portrait too, instead
                 // of a panel over it.
                 .navigationSplitViewStyle(.balanced)
+                .cut()
             } else {
                 // A phone: Alma's stack and herdr's, each its own tab. The
                 // bar shows over the lists only: Alma's conversation and
@@ -1112,6 +1114,7 @@ struct ThreadsView: View {
                 .computerCover(item: $tabDesktop) { desktop in
                     ComputerSheet(live: desktop) { tabDesktop = nil }
                 }
+                .cut()
             }
         }
         .tint(Theme.accent)
@@ -1126,6 +1129,7 @@ struct ThreadsView: View {
         .onAppear { app.devPhoneTabs = phoneTabs }
         #endif
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .cut()
         // A notification or a menu opens its page while the list is showing.
         // On a Duo the list can be off screen (an opened-out Duo held
         // upright hides it), and its own watch for these isn't running.
@@ -1166,6 +1170,7 @@ struct ThreadsView: View {
         // Alma only: back to her side. Only once the computer has said so:
         // an agent's page asked for at launch (its notification) waits for
         // the answer on herdr's side (PM-423).
+        .cut()
         .task(id: [shown, shownLive]) {
             if shownLive == .alma, sidebarLike, phoneSide == .herdr { phoneSide = .alma }
             guard herdrOnly else { return }
@@ -1573,9 +1578,9 @@ struct ThreadsView: View {
         ScrollViewReader { proxy in
             Group {
                 if usesSplit {
-                    List(selection: selection) { rows }
+                    List(selection: selection) { rows }.cut()
                 } else {
-                    List { rows }
+                    List { rows }.cut()
                 }
             }
             // Let go with the search field part way under: it settles.
@@ -1611,7 +1616,7 @@ struct ThreadsView: View {
     }
 
     private var threadList: some View {
-        almaListBody
+        almaListBody.cut()
         // In an iPad's sidebar the system's glass panel is the background.
         .background {
             if !split {
@@ -1664,6 +1669,7 @@ struct ThreadsView: View {
         .onChange(of: path.isEmpty) { _, empty in
             if !empty, !usesSplit { forgetRevealed() } else if empty { listUncovered() }
         }
+        .cut()
         .modifier(ListSearch(query: $query, openPage: path.last, on: !bottomBar && !sidebarLike, focusRequest: searchFocus,
                              fadeColor: split && !Self.folds ? nil : (Self.folds && split ? Theme.Surface.grouped : bandFill)))
         // A sidebar's bar has no room for the title beside its buttons,
@@ -1681,6 +1687,7 @@ struct ThreadsView: View {
             MacSwitcherItems { addingMac = true }
         }
         .navigationBarTitleDisplayMode(.inline)
+        .cut()
         .toolbar {
             // With no chat open the gear menu's tools are on the empty page
             // (emptyPageTools), and the split view's own sidebar button stays.
@@ -1802,6 +1809,7 @@ struct ThreadsView: View {
                 ToolbarItem(placement: .topBarTrailing) { composeMenu }
             }
         }
+        .cut()
         // Over Alma's home the header is the page's own (listHeader): the
         // bar's items, moved by iOS in a layer of their own, came in half a
         // beat behind the page on every swipe.
@@ -1834,6 +1842,7 @@ struct ThreadsView: View {
                 .padding(.bottom, 8)
             }
         }
+        .cut()
         .onAppear(perform: devPick)
         .task(id: toast?.id) {
             guard toast != nil else { return }
@@ -1852,6 +1861,7 @@ struct ThreadsView: View {
         // is gone with it, and the toggle is the only way back.
         .toolbar(removing: narrowBar && columns != .detailOnly && !toolsBeside ? .sidebarToggle : nil)
         .background(RailProbe(rail: $rail))
+        .cut()
         .topBand {
             // Chrome above the list: the layout switch, and while
             // refreshing, the spinner in the room it opens up. Pulling
@@ -2831,75 +2841,108 @@ extension ThreadsView {
     /// own cell colour, black in dark mode, with no swipe actions
     /// (postmortem/375).
     fileprivate func row(_ t: ChatThread, showProject: Bool, probe: Bool = false, inCard: Bool = false, laterUntil: Date? = nil, unread: Bool = false, depth: Int = 0, kids: Int = 0, waiting: ThreadWaitingKind? = nil, topSeparator: Bool = true) -> some View {
+        listRow(chatLine(t, showProject: showProject, probe: probe, inCard: inCard, laterUntil: laterUntil, unread: unread, depth: depth, kids: kids, waiting: waiting, topSeparator: topSeparator))
+    }
+
+    private func chatLine(_ t: ChatThread, showProject: Bool, probe: Bool = false, inCard: Bool = false, laterUntil: Date? = nil, unread: Bool = false, depth: Int = 0, kids: Int = 0, waiting: ThreadWaitingKind? = nil, topSeparator: Bool = true) -> ThreadListLine {
         let showSeparator = inCard || (topSeparator && !probe && !duoSidebar(inCard) && !split)
-        let key = ThreadListCellKey(
+        return .chat(ThreadListCellKey(
             thread: t, showProject: showProject, probe: probe, topProbed: probe && topProbed, inCard: inCard, showSeparator: showSeparator, laterUntil: laterUntil,
             unread: unread, depth: depth, kids: kids, kidsFolded: kids > 0 && leadFolded(t.id), waiting: waiting, picked: path.first == t.id,
             picking: picking.map { $0.contains(t.id) }, layout: layout, later: later[t.id] != nil,
-            split: split, showsGroups: showsGroups)
-        let baseInsets = inCard ? Self.cardChatInsets : pageChatInsets
+            split: split, showsGroups: showsGroups))
+    }
+
+    /// One row of the list, a chat or a group's heading.
+    ///
+    /// Every row goes through here, and none through a `switch` or an `if` in
+    /// its ForEach: a row whose view may be one of two makes List build every
+    /// row there is to learn how many each one gives, 1,600 for the dozen on
+    /// screen (postmortem/541). What a line shows is chosen inside its cell.
+    private func listRow(_ line: ThreadListLine) -> some View {
+        #if DEBUG
+        BodyStats.threadRows &+= 1
+        #endif
+        let chat = line.chat
+        let baseInsets = line.inCard ? Self.cardChatInsets : pageChatInsets
+        // A chat's own padding holds its rule's place: no insets above or below.
         let insets = EdgeInsets(
-            top: 0,
-            leading: baseInsets.leading + CGFloat(min(depth, 3)) * 16,
-            bottom: 0,
+            top: chat == nil ? baseInsets.top : 0,
+            leading: baseInsets.leading + CGFloat(min(chat?.depth ?? 0, 3)) * 16,
+            bottom: chat == nil ? baseInsets.bottom : 0,
             trailing: baseInsets.trailing
         )
-        return ThreadListCell(key: key) {
-            rowContent(t, showProject: showProject, probe: probe, inCard: inCard, showSeparator: showSeparator, laterUntil: laterUntil, unread: unread, waiting: waiting, kids: kids)
+        // Every closure below keeps what it names, and naming this page keeps
+        // a copy of all of it: once a row, not once a button (postmortem/523).
+        let page = Kept(self)
+        return ThreadListCell(line: line) {
+            switch line {
+            case let .chat(k):
+                page.it.rowContent(k.thread, page: page, showProject: k.showProject, probe: k.probe, inCard: k.inCard, showSeparator: k.showSeparator, laterUntil: k.laterUntil, unread: k.unread, waiting: k.waiting, kids: k.kids)
+            case let .group(g, count, isCollapsed, _):
+                page.it.threadGroupRow(g, count: count, collapsed: isCollapsed)
+            }
         }
         .equatable()
         .listRowInsets(insets)
         // Draw our own inset hairline so UIKit's separator never bleeds past
         // the trailing gutter (especially into an iPhone Duo's right rail).
         .listRowSeparator(.hidden)
+        // A heading has nothing to swipe to.
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            Button(role: .destructive) { delete(t) } label: { Label("Delete", systemImage: "trash") }
-            if !key.later {
-                Button {
-                    Haptics.selection()
-                    snoozing = t
-                } label: { Label("Later", systemImage: "clock") }
-                .tint(Theme.Swipe.neutral)
-            } else {
-                Button {
-                    setLater(t, nil)
-                } label: { Label("Back to List", systemImage: "arrow.uturn.backward") }
-                .tint(Theme.Swipe.neutral)
+            if let chat {
+                let t = chat.thread
+                Button(role: .destructive) { page.it.delete(t) } label: { Label("Delete", systemImage: "trash") }
+                    .tint(Theme.Swipe.destructive)
+                if !chat.later {
+                    Button {
+                        Haptics.selection()
+                        page.it.snoozing = t
+                    } label: { Label("Later", systemImage: "clock") }
+                    .tint(Theme.Swipe.neutral)
+                } else {
+                    Button {
+                        page.it.setLater(t, nil)
+                    } label: { Label("Back to List", systemImage: "arrow.uturn.backward") }
+                    .tint(Theme.Swipe.neutral)
+                }
             }
         }
         .swipeActions(edge: .leading) {
-            if unread {
+            if let chat {
+                let t = chat.thread
+                if chat.unread {
+                    Button {
+                        Haptics.selection()
+                        withAnimation(Motion.snappy) { page.it.app.markReplySeen(t.id) }
+                    } label: { Label("Mark as Read", systemImage: "checkmark.message") }
+                    .tint(Theme.Swipe.neutral)
+                }
                 Button {
                     Haptics.selection()
-                    withAnimation(Motion.snappy) { app.markReplySeen(t.id) }
-                } label: { Label("Mark as Read", systemImage: "checkmark.message") }
-                .tint(Theme.Swipe.neutral)
+                    Task { await page.it.app.toggleFavorite(t) }
+                } label: { Label(app.isFavorited(t) ? "Unfavorite" : "Favorite", systemImage: app.isFavorited(t) ? "star.slash" : "star") }
+                .tint(Theme.Swipe.pin)
             }
-            Button {
-                Haptics.selection()
-                Task { await app.toggleFavorite(t) }
-            } label: { Label(app.isFavorited(t) ? "Unfavorite" : "Favorite", systemImage: app.isFavorited(t) ? "star.slash" : "star") }
-            .tint(Theme.Swipe.pin)
         }
-        // In an iPad's sidebar the system draws the picked row's highlight.
         // `picked` from the key: reading `path` here made every row depend on it.
-        .listRowBackground(rowBackground(id: t.id, inCard: inCard, highlightCardWhenPicked: false, picked: key.picked))
+        .listRowBackground(rowBackground(id: line.id, inCard: line.inCard, highlightCardWhenPicked: false, picked: chat?.picked ?? false))
     }
 
     @ViewBuilder
-    private func rowContent(_ t: ChatThread, showProject: Bool, probe: Bool, inCard: Bool, showSeparator: Bool, laterUntil: Date?, unread: Bool, waiting: ThreadWaitingKind?, kids: Int = 0) -> some View {
+    private func rowContent(_ t: ChatThread, page: Kept<ThreadsView>, showProject: Bool, probe: Bool, inCard: Bool, showSeparator: Bool, laterUntil: Date?, unread: Bool, waiting: ThreadWaitingKind?, kids: Int = 0) -> some View {
         let rowWaiting = waiting ?? app.waitingKind(for: t.id)
         pickOrLink(t.id) {
             HStack(spacing: 8) {
                 ThreadRow(thread: t, project: showProject ? app.workspace(for: t)?.displayName : nil, favoritePending: app.pendingFavorites[t.id], laterUntil: laterUntil, unread: unread, drafts: true, working: app.isThreadWorking(t), waiting: rowWaiting)
                 if kids > 0 && picking == nil {
                     LeadFoldToggle(kids: kids, folded: leadFolded(t.id)) {
-                        withAnimation(Motion.snappy) { leadFlips[t.id] = !leadFolded(t.id) }
+                        withAnimation(Motion.snappy) { page.it.leadFlips[t.id] = !page.it.leadFolded(t.id) }
                     }
                 }
             }
             .padding(.vertical, 10)
-            .pullProbe(probe && !topProbed, scroll: searchCollapse) { pulled(to: $0) }
+            .pullProbe(probe && !topProbed, scroll: searchCollapse) { page.it.pulled(to: $0) }
         }
         .overlay(alignment: .top) {
             if showSeparator {
@@ -2909,18 +2952,18 @@ extension ThreadsView {
             }
         }
         .contextMenu {
-            Button { rename.begin(t.id, title: t.title) } label: { Label("Rename", systemImage: "pencil") }
+            Button { page.it.rename.begin(t.id, title: t.title) } label: { Label("Rename", systemImage: "pencil") }
                 .disabled(!app.status.isOnline)
             if unread {
-                Button { withAnimation(Motion.snappy) { app.markReplySeen(t.id) } } label: { Label("Mark as Read", systemImage: "checkmark.message") }
+                Button { withAnimation(Motion.snappy) { page.it.app.markReplySeen(t.id) } } label: { Label("Mark as Read", systemImage: "checkmark.message") }
             }
-            Button { copyReference(t) } label: { Label("Copy Reference", systemImage: "at") }
+            Button { page.it.copyReference(t) } label: { Label("Copy Reference", systemImage: "at") }
             if layout == .gtd {
                 Menu {
                     ForEach(ThreadGrouping.gtdStatuses, id: \.id) { st in
                         Button {
                             Haptics.selection()
-                            Task { await app.setThreadStatus(t.id, to: st.id) }
+                            Task { await page.it.app.setThreadStatus(t.id, to: st.id) }
                         } label: {
                             if t.gtdStatus == st.id {
                                 Label(st.title, systemImage: "checkmark")
@@ -2935,22 +2978,22 @@ extension ThreadsView {
                 }
                 .disabled(!app.status.isOnline)
             } else if t.isArchived {
-                Button { Task { await app.unarchiveThread(t.id) } } label: { Label("Unarchive", systemImage: "tray") }
+                Button { Task { await page.it.app.unarchiveThread(t.id) } } label: { Label("Unarchive", systemImage: "tray") }
                     .disabled(!app.status.isOnline)
             } else if !t.isGenerating && !app.hasActiveSubagent(t.id) {
-                Button { Task { await app.archiveThread(t.id) } } label: { Label("Archive", systemImage: "archivebox") }
+                Button { Task { await page.it.app.archiveThread(t.id) } } label: { Label("Archive", systemImage: "archivebox") }
                     .disabled(!app.status.isOnline)
             }
-            Button { Task { await app.toggleFavorite(t) } } label: {
+            Button { Task { await page.it.app.toggleFavorite(t) } } label: {
                 Label(app.isFavorited(t) ? "Unfavorite" : "Favorite", systemImage: app.isFavorited(t) ? "star.slash" : "star")
             }
             if picking == nil {
                 Button {
                     Haptics.selection()
-                    withAnimation(Motion.snappy) { picking = [t.id] }
+                    withAnimation(Motion.snappy) { page.it.picking = [t.id] }
                 } label: { Label("Select", systemImage: "checkmark.circle") }
             }
-            Button(role: .destructive) { delete(t) } label: { Label("Delete", systemImage: "trash") }
+            Button(role: .destructive) { page.it.delete(t) } label: { Label("Delete", systemImage: "trash") }
         }
     }
 
@@ -3179,20 +3222,21 @@ extension ThreadsView {
                                               openId: path.first)
     }
 
-    @ViewBuilder
     fileprivate func groupedRow(_ r: ThreadGrouping.GroupedRow, showProject: Bool, inCard: Bool, kidsById: [String: Int], probeId: String? = nil, topSeparator: Bool = true) -> some View {
+        let line: ThreadListLine
         switch r {
         case let .header(g, count, isCollapsed):
-            threadGroupRow(g, count: count, collapsed: isCollapsed, inCard: inCard)
+            line = .group(g, count: count, collapsed: isCollapsed, inCard: inCard)
         case let .thread(n, indent):
-            row(n.thread, showProject: showProject, probe: n.id == probeId, inCard: inCard, depth: n.depth + indent,
-                kids: inCard ? kidsById[n.id] ?? 0 : n.kids, topSeparator: topSeparator)
+            line = chatLine(n.thread, showProject: showProject, probe: n.id == probeId, inCard: inCard, depth: n.depth + indent,
+                            kids: inCard ? kidsById[n.id] ?? 0 : n.kids, topSeparator: topSeparator)
         }
+        return listRow(line)
     }
 
     /// A thread group's heading in a list: its name and count, tapped to
     /// fold its chats (the desktop sidebar's group row).
-    fileprivate func threadGroupRow(_ g: ThreadGroup, count: Int, collapsed isCollapsed: Bool, inCard: Bool) -> some View {
+    private func threadGroupRow(_ g: ThreadGroup, count: Int, collapsed isCollapsed: Bool) -> some View {
         let key = ThreadGrouping.threadGroupKey(g.id)
         return Button { setCollapsed(key, !isCollapsed) } label: {
             HStack(spacing: 8) {
@@ -3220,9 +3264,6 @@ extension ThreadsView {
         .buttonStyle(.pressableRow)
         .accessibilityAddTraits(.isHeader)
         .accessibilityValue(isCollapsed ? "Collapsed" : "Expanded")
-        .listRowInsets(inCard ? Self.cardChatInsets : pageChatInsets)
-        .listRowSeparator(.hidden)
-        .listRowBackground(rowBackground(id: key, inCard: inCard, highlightCardWhenPicked: false, picked: false))
     }
 
     fileprivate func moreRow(_ id: String, hidden: Int, revealed: Bool) -> some View {
@@ -3253,15 +3294,18 @@ extension ThreadsView {
 
 
     private func rowBackground(id: String, inCard: Bool, highlightCardWhenPicked: Bool, picked: Bool? = nil) -> ThreadListRowBackground? {
-        if !inCard && !duoSidebar(inCard) && split {
+        let picked = picked ?? (path.first == id)
+        // An iPad's sidebar draws its rows itself, but not the picked one:
+        // the system fills that with the accent colour, almost black in
+        // light and almost white in dark, and the title on it is the same.
+        if !inCard && !duoSidebar(inCard) && split && !picked {
             return nil
         }
-        let picked = picked ?? (path.first == id)
         return ThreadListRowBackground(
             inCard: inCard,
             cardPicked: highlightCardWhenPicked && picked,
-            duoSidebar: duoSidebar(inCard),
-            duoPicked: picked
+            sidebar: split && !inCard,
+            sidebarPicked: picked
         )
     }
 
@@ -3324,13 +3368,38 @@ private struct ThreadListCellKey: Equatable, Sendable {
     let showsGroups: Bool
 }
 
-/// A row rebuilt only when its key changes, or what it read from the
+/// What one row of the list shows, and all it is made from.
+private enum ThreadListLine: Equatable, Sendable {
+    case chat(ThreadListCellKey)
+    case group(ThreadGroup, count: Int, collapsed: Bool, inCard: Bool)
+
+    var chat: ThreadListCellKey? {
+        if case let .chat(k) = self { return k }
+        return nil
+    }
+
+    var inCard: Bool {
+        switch self {
+        case let .chat(k): return k.inCard
+        case let .group(_, _, _, inCard): return inCard
+        }
+    }
+
+    var id: String {
+        switch self {
+        case let .chat(k): return k.thread.id
+        case let .group(g, _, _, _): return ThreadGrouping.threadGroupKey(g.id)
+        }
+    }
+}
+
+/// A row rebuilt only when its line changes, or what it read from the
 /// model does (its body tracks that itself).
 private struct ThreadListCell<Content: View>: View, Equatable {
-    let key: ThreadListCellKey
+    let line: ThreadListLine
     @ViewBuilder let content: () -> Content
 
-    nonisolated static func == (a: Self, b: Self) -> Bool { a.key == b.key }
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.line == b.line }
 
     var body: some View { content() }
 }
@@ -3338,14 +3407,14 @@ private struct ThreadListCell<Content: View>: View, Equatable {
 private struct ThreadListRowBackground: View {
     let inCard: Bool
     let cardPicked: Bool
-    let duoSidebar: Bool
-    let duoPicked: Bool
+    let sidebar: Bool
+    let sidebarPicked: Bool
 
     var body: some View {
         if inCard {
             cardPicked ? Theme.Palette.pillHover : Theme.Surface.card
-        } else if duoSidebar {
-            if duoPicked {
+        } else if sidebar {
+            if sidebarPicked {
                 RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.Surface.composer)
             } else {
                 Color.clear
@@ -4403,17 +4472,6 @@ private struct DuoSidePager<Alma: View, Herdr: View>: View {
     }
 }
 
-/// A clip at the left and right edges only, free above and below, and
-/// `trailing` points past the right edge: the safe area a Duo's rail takes,
-/// where the page's bar stands its buttons.
-private struct SideClip: Shape {
-    var trailing: CGFloat = 0
-
-    func path(in rect: CGRect) -> Path {
-        Path(CGRect(x: rect.minX, y: rect.minY - 10_000, width: rect.width + trailing, height: rect.height + 20_000))
-    }
-}
-
 /// The Alma list and the agents page side by side, slid by the side switch:
 /// the only view that reads the drag's every frame, so a drag moves the two
 /// pages and re-runs neither.
@@ -4427,11 +4485,8 @@ private struct SidePager<Alma: View, Herdr: View>: View {
     var body: some View {
         GeometryReader { geo in
             // Beside a Duo's rail each page's bar stands its buttons down
-            // the rail, right of the page: the clip takes the rail in, and
-            // a page off to the side goes a rail further, so neither its
-            // rows nor its buttons show. Clipped at the page's edge, the
-            // rail stood empty, every button cut away (Discord: yetone,
-            // "右边这个侧边栏所有的功能按钮都看不到了").
+            // the rail, right of the page, so a page off to the side goes a
+            // rail further: neither its rows nor its buttons show.
             let rail = geo.safeAreaInsets.trailing
             let w = max(geo.size.width, 1)
             let step = w + rail
@@ -4451,12 +4506,13 @@ private struct SidePager<Alma: View, Herdr: View>: View {
                         .accessibilityHidden(side != .herdr)
                 }
             }
-            // Side to side only: the page off to one side stays hidden,
-            // while what a list sinks into the home indicator's band (herdr's
-            // search field on a Duo, ListSearch) is drawn whole. A plain
-            // clip ended at the safe area and cut the field's lower third
-            // off (Discord: yetone, "这里被裁切了").
-            .clipShape(SideClip(trailing: rail))
+            // Not clipped here: the column's own view cuts what is off to
+            // the side (DuoHomeController, `listHost.view.clipsToBounds`),
+            // at its edges, so the rail's buttons and what a list sinks
+            // into the home indicator's band are drawn whole. A clip shape
+            // reaching past the top moved both pages down by as much in a
+            // column slid in over the page: an upright Duo's list opened
+            // as an empty grey panel (Discord: qbasic44; postmortem 552).
             .animation(dragging ? nil : Motion.snappy, value: side)
         }
     }

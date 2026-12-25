@@ -333,17 +333,22 @@
             "canRun": "Can run commands",
             "broughtBack": "Side chat brought back",
             "broughtBackDesc": "The main thread gets it with your next message there.",
+            "broughtBackAgent": "{{agent}} gets it with your next message.",
             "refLabel": "Side chat: {{question}}",
             "noNesting": "Side chats cannot start side chats.",
             "askSelection": "Ask in side chat",
             "needsMessage": "Side chats start after the first message.",
-            "commandDescription": "Ask a side question with this thread's context, apart from it",
+            "commandDescription": "Ask a side question with this chat's context, apart from it",
             "emptySubtitle": "Ask follow-up questions here without interrupting the main chat",
+            "emptySubtitleAgent": "Ask about this session without interrupting {{agent}}",
             "inputPlaceholder": "Ask a side question…",
             "newChat": "New side chat",
             "selectedSnippets": "{{count}} selected snippet",
             "selectedSnippetsPlural": "{{count}} selected snippets",
-            "clearSnippets": "Clear selected snippets"
+            "clearSnippets": "Clear selected snippets",
+            "history": "Earlier side chats",
+            "closeChat": "Close side chat",
+            "deleteChat": "Delete side chat"
         },
         "stash": {
             "title": "Stash",
@@ -395,6 +400,8 @@
         "redirectPlaceholder": "Or tell it what to do instead…",
         "typing": "Type a message...",
         "askAnything": "Ask anything — @ for files, / for commands",
+        "expandComposer": "Expand the message box",
+        "collapseComposer": "Collapse the message box",
         "moreOptions": "More options",
         "scheduledSend": {
             "menu": "Schedule a send…",
@@ -433,12 +440,14 @@
         "compose": "Compose",
         "aiAvatarLabel": "A",
         "aiThinking": "Thinking...",
+        "waitContext": "~{{tokens}} tokens of context",
         "retry": {
             "upstreamError": "Upstream error",
             "statusCountdown": "Upstream error ({{code}}) · retrying in {{seconds}}s ({{attempt}}/{{max}})…",
             "statusRetrying": "Upstream error ({{code}}) · retrying ({{attempt}}/{{max}})…",
             "reasonCountdown": "{{reason}} · retrying in {{seconds}}s ({{attempt}}/{{max}})…",
-            "reasonRetrying": "{{reason}} · retrying ({{attempt}}/{{max}})…"
+            "reasonRetrying": "{{reason}} · retrying ({{attempt}}/{{max}})…",
+            "switching": "{{reason}} · switching to {{model}}…"
         },
         "followBottom": "Follow bottom",
         "followLiveReply": "Follow live reply",
@@ -1014,6 +1023,10 @@
         "description": "Adjust the reasoning effort for models that support extended thinking.",
         "fast": "Fast",
         "fastDesc": "About 1.5× faster, uses plan limits faster. Subagents follow it.",
+        "speed": "Speed",
+        "standard": "Standard",
+        "ultrafast": "Ultrafast",
+        "ultrafastDesc": "The fastest there is, for work that can't wait.",
         "effortDesc": {
             "off": "Disable extended thinking",
             "low": "Quick responses with minimal reasoning",
@@ -1385,6 +1398,9 @@
             "embeddingMissingDesc": "Memories are kept and found by their words. Pick an embedding model, or a local one, to find them by meaning too.",
             "embeddingFailed": "Memory's embedding model failed",
             "embeddingFailedDesc": "Memories are found by their words for now. Pick a model your provider serves, or a local one.",
+            "extractFailed": "Memories could not be extracted",
+            "extractStoodIn": "Memory's model failed, so {{model}} was used",
+            "extractFailedReason": "{{model}}: {{error}}",
             "setUp": "Set Up",
             "localModels": "Local Models",
             "downloadingModel": "Downloading model…",
@@ -1566,6 +1582,10 @@
             "syncSidebarHost": "Sync computer switch between Alma and Herdr",
             "codingAgents": "Coding agents",
             "installAgent": "Install",
+            "updateAgent": "Update",
+            "updateAgents": "Update all",
+            "agentQueued": "Waiting",
+            "agentUpdating": "Updating",
             "herdrEnabled": "Use Herdr",
             "use": {
                 "title": "Use",
@@ -1965,6 +1985,11 @@
                 "desc": "A reply that would wait longer starts without the picks",
                 "seconds": "%s s"
             },
+            "fallbackModels": {
+                "title": "Backup models",
+                "desc": "When a model can't answer, the next one here takes over",
+                "add": "Add model"
+            },
             "skillModel": {
                 "title": "Skill Model",
                 "desc": "Picks the skills for each message"
@@ -2132,7 +2157,7 @@
             "caCertPathDesc": "PEM bundle for corporate networks behind TLS-intercepting proxies (e.g. Zscaler). Added on top of the system roots for all outbound connections. SSL_CERT_FILE / REQUESTS_CA_BUNDLE environment variables are used as fallback when empty.",
             "remoteRoutes": "Remote computers",
             "remoteRoutesLan": "Local network",
-            "remoteRoutesTailnet": "Tailscale",
+            "remoteRoutesTailnet": "Tailscale / VPN",
             "remoteRoutesRelay": "Encrypted relay"
         },
         "webSearch": {
@@ -2176,9 +2201,9 @@
             "relayConnection": "Relay connection",
             "deviceName": "Device name",
             "deviceNameHint": "How your phone and other devices list this computer. Leave empty to use the name from the system.",
-            "tailnetAddress": "Tailscale address",
+            "tailnetAddress": "Virtual network address",
             "tailnetAddressPlaceholder": "e.g. 100.101.7.3",
-            "tailnetAddressHint": "Only needed when Tailscale runs inside a proxy app such as Loon or Surge, where Alma can't find it.",
+            "tailnetAddressHint": "This computer's address on Tailscale, EasyTier, ZeroTier or WireGuard. Alma finds most of them by itself. Fill it in only when it can't, for example when Tailscale runs inside Loon or Surge.",
             "deviceNameSave": "Save",
             "deviceNameSaved": "Saved",
             "officialRelayHint": "Uses the Alma relay ({{host}}).",
@@ -2617,7 +2642,7 @@
             },
             "sideChat": {
                 "label": "Side Chat",
-                "description": "Ask a side question with the open thread's context, in a pane beside it"
+                "description": "Ask a side question with the open chat's context, in a pane beside it"
             },
             "runAction": {
                 "label": "Run Action",
@@ -4110,6 +4135,8 @@
             "saveProfile": "Save Profile",
             "soulPlaceholder": "Define this bot's persona, role, strengths, and boundaries…",
             "saveSoul": "Save SOUL.md",
+            "userTitle": "Who it talks with (USER.md)",
+            "userPlaceholder": "Their name, how to address them… Empty: your own profile.",
             "groupMode": {
                 "on_mention": "On @mention",
                 "active": "Active (all messages)",
@@ -4146,6 +4173,7 @@
             "msgCreated": "Created bot {{name}}",
             "msgSavedProfile": "Saved bot profile",
             "msgSavedSoul": "Saved SOUL.md",
+            "msgSavedUser": "Saved USER.md",
             "msgDeleted": "Deleted bot",
             "msgProposalApproved": "Proposal approved",
             "msgProposalDismissed": "Proposal dismissed",
@@ -4156,6 +4184,8 @@
             "avatar": "Avatar",
             "avatarFace": "Geometric",
             "avatarEmoji": "Emoji",
+            "avatarPicture": "Picture",
+            "pictureUnreadable": "This picture can't be read. Use a PNG, JPEG, WebP or GIF.",
             "shape": "Shape",
             "expression": "Expression",
             "colorLabel": "Color",
@@ -4456,6 +4486,11 @@
             "banner": "Archived",
             "unarchive": "Unarchive",
             "shelf": "Archived"
+        },
+        "quota": {
+            "title": "Quota left",
+            "pin": "Show in the sidebar",
+            "unpin": "Take out of the sidebar"
         },
         "background": {
             "shelf": "Background",
@@ -6771,12 +6806,25 @@
         },
         "add": {
             "title": "Add a computer",
-            "description": "Paste the pairing link from Settings › Remote Access › Advanced in Alma on that computer.",
-            "link": "Pairing link",
+            "description": "Paste the pairing link from Settings › Remote Access › Advanced in Alma there, or type a computer you can SSH to.",
+            "link": "Pairing link or SSH host",
             "name": "Name",
             "optional": "optional",
             "checking": "Checking the link…",
-            "add": "Add"
+            "add": "Add",
+            "linkPlaceholder": "alma://connect?… or user@host",
+            "connecting": "Connecting to {{name}}…",
+            "installing": "Installing Herdr Core on {{name}}…",
+            "needsCore": "Herdr Core isn't on {{name}} yet. Alma can install it there.",
+            "oldCore": "Herdr Core on {{name}} is too old. Alma can update it there.",
+            "installAdd": "Install and add",
+            "updateAdd": "Update and add",
+            "unreachable": "Can't reach {{name}}: {{error}}. Check that “ssh {{name}}” logs in without asking for a password.",
+            "alreadyAdded": "That computer is already added.",
+            "nameTaken": "Another computer already has that name.",
+            "badName": "Use letters a–z, digits, - _ and . in the name.",
+            "noCore": "SSH needs Herdr Core running on this computer.",
+            "installFailed": "Couldn't install Herdr Core on {{name}}: {{error}}"
         },
         "manage": {
             "title": "Computers",
@@ -6786,6 +6834,7 @@
             "forget": "Forget",
             "forgetTitle": "Forget {{name}}?",
             "forgetDescription": "You'll need its pairing link to add it again.",
+            "forgetSSH": "What runs there goes on.",
             "rename": "Rename…",
             "forgetMenu": "Forget…",
             "done": "Done"
@@ -6810,6 +6859,7 @@
             "noFolders": "No folders here",
             "browseUpdate": "Update Alma on that computer to browse its folders.",
             "browseFailed": "Couldn't open that folder.",
+            "computer": "Computer",
             "folder": "Folder",
             "folderHint": "A folder on that computer. Leave it empty for the home folder.",
             "browse": "Choose…",
@@ -6836,6 +6886,7 @@
             "notConnected": "Not connected",
             "direct": "Local network",
             "tailscale": "Direct over Tailscale",
+            "vpn": "Direct over VPN",
             "relay": "Via relay",
             "connecting": "Connecting…",
             "relayReconnecting": "Reconnecting · via relay",
@@ -6889,6 +6940,7 @@
             "wsLess": "Show less",
             "wsAll": "All workspaces",
             "pinned": "Pinned",
+            "later": "Later",
             "queuePill": "{{blocked}} waiting on you, {{done}} finished",
             "mutedMark": "Muted",
             "asleep": "Asleep"
@@ -6928,6 +6980,10 @@
             "reopenFailed": "Couldn't open it again: {{error}}",
             "noWorkspace": "Other",
             "cant": "This chat can't be archived",
+            "search": "Search past chats",
+            "searching": "Searching…",
+            "searchCut": "Not everything was read, so some chats may be missing.",
+            "searchOutdated": "Only names were searched. Update Alma on that computer to search what was said.",
             "previewTip": "Preview read-only history",
             "readOnlyBadge": "Archived · Read-only",
             "backToList": "Past chats",
@@ -7553,6 +7609,12 @@
             "resumeFailed": "Couldn't resume: {{error}}",
             "cancelFailed": "Couldn't cancel snooze: {{error}}",
             "snoozeFailed": "Couldn't snooze: {{error}}"
+        },
+        "later": {
+            "menu": "Later",
+            "backToList": "Back to list",
+            "moved": "Moved to Later · {{when}}",
+            "changeFailed": "Couldn't update Later: {{error}}"
         },
         "widget": {
             "thisComputer": "this computer",

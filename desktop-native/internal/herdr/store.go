@@ -12,13 +12,13 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/yetone/alma/desktop-native/internal/lazyre"
 )
 
 // LocalHostID is this computer's herdr.
@@ -316,7 +316,10 @@ type State struct {
 	PinnedWorkspaces []string
 	// Groups maps tab ID → ThreadGroup on this host; nil when the host is
 	// an older Alma that doesn't keep groups (the app falls back to local prefs).
-	Groups   map[string]ThreadGroup
+	Groups map[string]ThreadGroup
+	// Later maps tab ID → unix ms expiry on this host; nil when the host is
+	// an older Alma that doesn't keep Later (the app falls back to local prefs).
+	Later    map[string]int64
 	Restarts map[string]Restart
 	// Archived is how many chats the host's Alma archived (archive.go);
 	// CanArchive is false against an older one, which can't.
@@ -514,6 +517,7 @@ func (s *Store) run(ctx context.Context) {
 	go s.loadMutes(ctx)
 	go s.loadPins(ctx)
 	go s.loadGroups(ctx)
+	go s.loadLater(ctx)
 	go s.loadAgents(ctx)
 	delay := time.Second
 	// A socket that just closed redials once straight away before the page
@@ -661,6 +665,8 @@ func (s *Store) apply(j map[string]any) {
 		s.takePins(j)
 	case "groups":
 		s.takeGroups(j)
+	case "later":
+		s.takeLater(j)
 	case "archived":
 		n, _ := jnum(j, "count")
 		s.update(func(st *State) { st.CanArchive, st.Archived = true, n })
@@ -1173,7 +1179,16 @@ func (s *Store) NewWorkspace(ctx context.Context, label, cwd string, agent Agent
 // NewWorkspaceWithPerm is NewWorkspace with an explicit permission mode
 // override ("ask", "bypass", or "" for the global default).
 func (s *Store) NewWorkspaceWithPerm(ctx context.Context, label, cwd string, agent AgentKind, extraDirs []string, permMode string) (string, error) {
+	return s.NewWorkspaceOn(ctx, "", label, cwd, agent, extraDirs, permMode)
+}
+
+// NewWorkspaceOn is NewWorkspaceWithPerm in a folder of one of the
+// computer's ssh computers (machines.go); "" for its own.
+func (s *Store) NewWorkspaceOn(ctx context.Context, machine, label, cwd string, agent AgentKind, extraDirs []string, permMode string) (string, error) {
 	params := map[string]any{"focus": false}
+	if machine != "" {
+		params["machine"] = machine
+	}
 	if label != "" {
 		params["label"] = label
 	}
@@ -1432,7 +1447,7 @@ func StartArgs(kind AgentKind) []string {
 		return []string{"--permission-mode", "dangerous"}
 	case "amp":
 		return []string{"--dangerously-allow-all"}
-	case "gemini":
+	case "gemini", "hermes":
 		return []string{"--yolo"}
 	}
 	return nil
@@ -1804,7 +1819,7 @@ func ShellWords(words []string) string {
 	return strings.Join(out, " ")
 }
 
-var shellPlain = regexp.MustCompile(`^[\w@%+=:,./-]+$`)
+var shellPlain = lazyre.New(`^[\w@%+=:,./-]+$`)
 
 // RenameTab renames a tab.
 func (s *Store) RenameTab(ctx context.Context, t Tab, label string) error {

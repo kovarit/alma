@@ -146,7 +146,7 @@ func (s *Service) launchRoute(w http.ResponseWriter, r *http.Request, body []byt
 		return nil
 	}
 	if req.agent != "" && !slices.Contains(taskAgents, req.agent) {
-		rpcError(w, r, 400, "bad_request", "agent is claude, codex, pi, omp, amp, opencode, devin, agy or grok")
+		rpcError(w, r, 400, "bad_request", "agent is claude, codex, pi, omp, amp, opencode, devin, hermes, agy or grok")
 		return nil
 	}
 	if req.agentName == "" {
@@ -332,39 +332,46 @@ func launchLacksMethod(e *RPCError) bool {
 // blocked (permission)"), and typed in it would answer the question
 // (Discord: HuanCheng Bai).
 func (s *Service) launchInputBox(pane string) (asks bool) {
-	wait := 15 * time.Second
+	return waitInputBox(func() (any, bool) {
+		r, e := s.launchCall("pane.read", obj("pane_id", pane, "source", "visible", "format", "text"))
+		return r, e == nil
+	}, s.launchSleep, s.inputBoxWait())
+}
+
+func (s *Service) inputBoxWait() time.Duration {
 	if s.launches.launchBoxWait > 0 {
-		wait = s.launches.launchBoxWait
+		return s.launches.launchBoxWait
 	}
+	return 15 * time.Second
+}
+
+// waitInputBox is launchInputBox over any way to read the pane.
+func waitInputBox(read func() (any, bool), sleep func(time.Duration), wait time.Duration) (asks bool) {
 	const poll = 150 * time.Millisecond
 	seen := 0
 	for i := time.Duration(0); i < wait/poll; i++ {
-		r, e := s.launchCall("pane.read", obj("pane_id", pane, "source", "visible", "format", "text"))
-		if e == nil {
-			if o, ok := jsonx.AsObject(r); ok {
-				if read, ok := jsonx.AsObject(o.Val("read")); ok {
-					if text, ok := read.Val("text").(string); ok {
-						if InputBoxShows(text) {
-							return false
-						}
-						if DialogShows(text) {
-							if seen++; seen >= 2 {
-								return true
-							}
-						} else {
-							seen = 0
-						}
+		if r, ok := read(); ok {
+			if text, ok := paneReadText(r); ok {
+				if InputBoxShows(text) {
+					return false
+				}
+				if DialogShows(text) {
+					if seen++; seen >= 2 {
+						return true
 					}
+				} else {
+					seen = 0
 				}
 			}
 		}
-		s.launchSleep(poll)
+		sleep(poll)
 	}
 	return false
 }
 
-// AgentAsksFirst is the launch's prompt_error when the agent asks the
-// person something before it takes a message (launchInputBox).
+// AgentAsksFirst is the launch's prompt_error, and the restart's error, when
+// the agent asks the person something before it takes a message
+// (launchInputBox).
 const AgentAsksFirst = "Antigravity asks something before it starts. Answer it, then send your message."
 
 // launchPrompt is the phone's promptStarted: agent.prompt, asked again
@@ -387,7 +394,7 @@ func (s *Service) launchPrompt(pane, target, text string) (failed string, typed 
 			continue
 		}
 		if warming || notActiveAgent.MatchString(e.Message) {
-			if _, e := s.launchCall("pane.send_text", obj("pane_id", pane, "text", "\x1b[200~"+text+"\x1b[201~")); e != nil {
+			if _, e := s.launchCall("pane.send_text", obj("pane_id", pane, "text", "\x1b[200~"+PlainPrompt(text)+"\x1b[201~")); e != nil {
 				return e.Message, false
 			}
 			s.launchSleep(150 * time.Millisecond)

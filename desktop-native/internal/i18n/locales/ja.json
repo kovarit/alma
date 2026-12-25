@@ -333,17 +333,22 @@
             "canRun": "コマンドを実行可",
             "broughtBack": "サイドチャットを持ち帰りました",
             "broughtBackDesc": "メインのスレッドには次のメッセージと一緒に渡されます。",
+            "broughtBackAgent": "次のメッセージと一緒に {{agent}} に渡されます。",
             "refLabel": "サイドチャット: {{question}}",
             "noNesting": "サイドチャットから別のサイドチャットは開けません。",
             "askSelection": "サイドチャットで聞く",
             "needsMessage": "最初のメッセージの後にサイドチャットを開けます。",
-            "commandDescription": "このスレッドの文脈のまま、別に質問します",
+            "commandDescription": "このチャットの文脈のまま、別に質問します",
             "emptySubtitle": "メインの会話を妨げずに、ここで続けて質問できます",
+            "emptySubtitleAgent": "{{agent}} の作業を止めずに、このセッションについて質問できます",
             "inputPlaceholder": "サイドチャットで質問…",
             "newChat": "新しいサイドチャット",
             "selectedSnippets": "{{count}} 件の選択テキスト",
             "selectedSnippetsPlural": "{{count}} 件の選択テキスト",
-            "clearSnippets": "選択テキストをクリア"
+            "clearSnippets": "選択テキストをクリア",
+            "history": "以前のサイドチャット",
+            "closeChat": "サイドチャットを閉じる",
+            "deleteChat": "サイドチャットを削除"
         },
         "stash": {
             "title": "一時保存",
@@ -394,6 +399,8 @@
         "redirectPlaceholder": "または、代わりにどうするか伝える…",
         "typing": "メッセージを入力...",
         "askAnything": "何でも聞いてください — @ でファイル、/ でコマンド",
+        "expandComposer": "入力欄を広げる",
+        "collapseComposer": "入力欄を元に戻す",
         "moreOptions": "その他のオプション",
         "scheduledSend": {
             "menu": "予約送信…",
@@ -432,12 +439,14 @@
         "compose": "作成",
         "aiAvatarLabel": "A",
         "aiThinking": "考え中...",
+        "waitContext": "コンテキスト約 {{tokens}} トークン",
         "retry": {
             "upstreamError": "上流エラー",
             "statusCountdown": "上流エラー ({{code}}) · {{seconds}}秒後に再試行 ({{attempt}}/{{max}})…",
             "statusRetrying": "上流エラー ({{code}}) · 再試行中 ({{attempt}}/{{max}})…",
             "reasonCountdown": "{{reason}} · {{seconds}}秒後に再試行 ({{attempt}}/{{max}})…",
-            "reasonRetrying": "{{reason}} · 再試行中 ({{attempt}}/{{max}})…"
+            "reasonRetrying": "{{reason}} · 再試行中 ({{attempt}}/{{max}})…",
+            "switching": "{{reason}} · {{model}} に切り替え中…"
         },
         "followBottom": "下に向かう",
         "followLiveReply": "リアルタイム返信を追う",
@@ -1004,6 +1013,10 @@
         "description": "拡張思考をサポートするモデルの推論強度を調整します。",
         "fast": "Fast",
         "fastDesc": "約 1.5 倍速く、利用枠の消費も速くなります。サブエージェントにも適用。",
+        "speed": "速度",
+        "standard": "標準",
+        "ultrafast": "Ultrafast",
+        "ultrafastDesc": "最速。急ぎの作業向けです。",
         "effortDesc": {
             "off": "拡張思考を無効にする",
             "low": "最小限の推論で高速応答",
@@ -1485,6 +1498,9 @@
             "embeddingMissingDesc": "記憶は保存され、言葉で検索されます。埋め込みモデルかローカルモデルを選ぶと、意味でも検索できます。",
             "embeddingFailed": "記憶の埋め込みモデルが応答しませんでした",
             "embeddingFailedDesc": "今は言葉で記憶を検索しています。プロバイダーが提供するモデルかローカルモデルを選んでください。",
+            "extractFailed": "記憶を抽出できませんでした",
+            "extractStoodIn": "記憶のツールモデルが使えないため、{{model}} を使いました",
+            "extractFailedReason": "{{model}}：{{error}}",
             "setUp": "設定する",
             "localModels": "ローカルモデル",
             "downloadingModel": "モデルをダウンロード中…",
@@ -1666,6 +1682,10 @@
             "syncSidebarHost": "Alma と Herdr でコンピュータ切替を同期",
             "codingAgents": "コーディングエージェント",
             "installAgent": "インストール",
+            "updateAgent": "更新",
+            "updateAgents": "すべて更新",
+            "agentQueued": "待機中",
+            "agentUpdating": "更新中",
             "herdrEnabled": "Herdr を使う",
             "use": {
                 "title": "使用",
@@ -1925,6 +1945,11 @@
                 "desc": "これを過ぎると、選択を待たずに返信を始めます",
                 "seconds": "%s 秒"
             },
+            "fallbackModels": {
+                "title": "予備のモデル",
+                "desc": "モデルが応答できないとき、ここの次のモデルが引き継ぎます",
+                "add": "モデルを追加"
+            },
             "skillModel": {
                 "title": "スキルモデル",
                 "desc": "メッセージごとにスキルを選びます"
@@ -2092,7 +2117,7 @@
             "caCertPathDesc": "TLS 検査プロキシ（Zscaler など）を使う企業ネットワーク向けの PEM バンドル。システムのルート証明書に追加され、すべての外部接続に適用されます。空の場合は SSL_CERT_FILE / REQUESTS_CA_BUNDLE 環境変数を参照します。",
             "remoteRoutes": "リモートコンピューター",
             "remoteRoutesLan": "ローカルネットワーク",
-            "remoteRoutesTailnet": "Tailscale",
+            "remoteRoutesTailnet": "Tailscale / VPN",
             "remoteRoutesRelay": "暗号化リレー"
         },
         "webSearch": {
@@ -2136,9 +2161,9 @@
             "relayConnection": "リレー接続",
             "deviceName": "デバイス名",
             "deviceNameHint": "スマートフォンや他のデバイスでこのコンピュータが表示される名前です。空欄にするとシステムの名前を使います。",
-            "tailnetAddress": "Tailscale アドレス",
+            "tailnetAddress": "仮想 LAN アドレス",
             "tailnetAddressPlaceholder": "例: 100.101.7.3",
-            "tailnetAddressHint": "Tailscale が Loon や Surge などのプロキシアプリ内で動いていて、Alma が見つけられないときだけ入力します。",
+            "tailnetAddressHint": "Tailscale、EasyTier、ZeroTier、WireGuard でのこのコンピュータのアドレスです。通常は Alma が自動で見つけます。Tailscale が Loon や Surge の中で動いている場合など、見つからないときだけ入力してください。",
             "deviceNameSave": "保存",
             "deviceNameSaved": "保存しました",
             "officialRelayHint": "Alma リレー（{{host}}）を使用します。",
@@ -2577,7 +2602,7 @@
             },
             "sideChat": {
                 "label": "サイドチャット",
-                "description": "開いているスレッドの文脈のまま、隣のペインで別に質問します"
+                "description": "開いているチャットの文脈のまま、隣のペインで別に質問します"
             },
             "runAction": {
                 "label": "アクションを実行",
@@ -4066,6 +4091,8 @@
             "saveProfile": "プロフィールを保存",
             "soulPlaceholder": "このボットの人格、役割、得意分野、境界を定義…",
             "saveSoul": "SOUL.md を保存",
+            "userTitle": "会話の相手（USER.md）",
+            "userPlaceholder": "相手の名前、呼び方…空ならあなたのプロフィールを使います。",
             "groupMode": {
                 "on_mention": "@メンション時",
                 "active": "アクティブ（すべてのメッセージ）",
@@ -4102,6 +4129,7 @@
             "msgCreated": "ボット「{{name}}」を作成しました",
             "msgSavedProfile": "ボットのプロフィールを保存しました",
             "msgSavedSoul": "SOUL.md を保存しました",
+            "msgSavedUser": "USER.md を保存しました",
             "msgDeleted": "ボットを削除しました",
             "msgProposalApproved": "提案を承認しました",
             "msgProposalDismissed": "提案を却下しました",
@@ -4112,6 +4140,8 @@
             "avatar": "アバター",
             "avatarFace": "ジオメトリ",
             "avatarEmoji": "絵文字",
+            "avatarPicture": "画像",
+            "pictureUnreadable": "この画像は読み込めません。PNG、JPEG、WebP、GIF を使ってください。",
             "shape": "形",
             "expression": "表情",
             "colorLabel": "カラー",
@@ -4414,6 +4444,11 @@
             "banner": "アーカイブ済み",
             "unarchive": "アーカイブを解除",
             "shelf": "アーカイブ済み"
+        },
+        "quota": {
+            "title": "利用枠の残り",
+            "pin": "サイドバーに表示",
+            "unpin": "サイドバーに表示しない"
         },
         "background": {
             "shelf": "バックグラウンド",
@@ -6708,12 +6743,25 @@
         },
         "add": {
             "title": "コンピュータを追加",
-            "description": "そのコンピュータの Alma の「設定 › リモートアクセス › 高度」にあるペアリングリンクを貼り付けてください。",
-            "link": "ペアリングリンク",
+            "description": "そのコンピュータの Alma の「設定 › リモートアクセス › 高度」にあるペアリングリンクを貼り付けるか、SSH で接続できるコンピュータを入力してください。",
+            "link": "ペアリングリンクまたは SSH ホスト",
             "name": "名前",
             "optional": "任意",
             "checking": "リンクを確認中…",
-            "add": "追加"
+            "add": "追加",
+            "linkPlaceholder": "alma://connect?… または user@host",
+            "connecting": "{{name}} に接続中…",
+            "installing": "{{name}} に Herdr Core をインストール中…",
+            "needsCore": "{{name}} にはまだ Herdr Core がありません。Alma がインストールできます。",
+            "oldCore": "{{name}} の Herdr Core は古すぎます。Alma がアップデートできます。",
+            "installAdd": "インストールして追加",
+            "updateAdd": "アップデートして追加",
+            "unreachable": "{{name}} に接続できません：{{error}}。「ssh {{name}}」がパスワードなしでログインできるか確認してください。",
+            "alreadyAdded": "そのコンピュータはすでに追加されています。",
+            "nameTaken": "同じ名前のコンピュータがすでにあります。",
+            "badName": "名前に使えるのは英字 a–z、数字、- _ . です。",
+            "noCore": "SSH を使うには、このコンピュータで Herdr Core が動作している必要があります。",
+            "installFailed": "{{name}} に Herdr Core をインストールできませんでした：{{error}}"
         },
         "manage": {
             "title": "コンピュータ",
@@ -6723,6 +6771,7 @@
             "forget": "削除",
             "forgetTitle": "{{name}} を削除しますか？",
             "forgetDescription": "再度追加するにはペアリングリンクが必要です。",
+            "forgetSSH": "そこで動いているものはそのまま続きます。",
             "rename": "名前を変更…",
             "forgetMenu": "削除…",
             "done": "完了"
@@ -6747,6 +6796,7 @@
             "noFolders": "フォルダがありません",
             "browseUpdate": "フォルダを参照するには、そのコンピュータの Alma をアップデートしてください。",
             "browseFailed": "フォルダを開けませんでした。",
+            "computer": "コンピュータ",
             "folder": "フォルダ",
             "folderHint": "そのコンピュータ上のフォルダ。空欄ならホームフォルダです。",
             "browse": "選択…",
@@ -6773,6 +6823,7 @@
             "notConnected": "未接続",
             "direct": "ローカルネットワーク",
             "tailscale": "Tailscale で直接接続",
+            "vpn": "VPN で直接接続",
             "relay": "Relay 経由",
             "connecting": "接続中…",
             "relayReconnecting": "再接続中 · Relay 経由",
@@ -6825,6 +6876,7 @@
             "wsLess": "折りたたむ",
             "wsAll": "すべてのワークスペース",
             "pinned": "ピン留め",
+            "later": "あとで",
             "queuePill": "{{blocked}} 件が対応待ち、{{done}} 件が完了",
             "mutedMark": "ミュート中",
             "asleep": "スリープ中"
@@ -6864,6 +6916,10 @@
             "reopenFailed": "再度開けませんでした: {{error}}",
             "noWorkspace": "その他",
             "cant": "このチャットはアーカイブできません",
+            "search": "過去のチャットを検索",
+            "searching": "検索中…",
+            "searchCut": "すべてを読み切れなかったため、見つかっていないチャットがあるかもしれません。",
+            "searchOutdated": "名前だけを検索しました。会話の内容も検索するには、そのコンピューターの Alma を更新してください。",
             "previewTip": "履歴を読み取り専用でプレビュー",
             "readOnlyBadge": "アーカイブ済み · 読み取り専用",
             "backToList": "過去のチャット",
@@ -7480,6 +7536,12 @@
             "resumeFailed": "再開できませんでした: {{error}}",
             "cancelFailed": "スヌーズを解除できませんでした: {{error}}",
             "snoozeFailed": "スヌーズできませんでした: {{error}}"
+        },
+        "later": {
+            "menu": "あとで",
+            "backToList": "リストに戻す",
+            "moved": "あとでに移動 · {{when}}",
+            "changeFailed": "あとでを更新できませんでした: {{error}}"
         },
         "widget": {
             "thisComputer": "このコンピュータ",

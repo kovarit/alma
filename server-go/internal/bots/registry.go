@@ -12,7 +12,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -20,6 +19,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/yetone/alma/server-go/internal/lazyre"
 	"github.com/yetone/alma/server-go/internal/personal"
 )
 
@@ -194,9 +194,9 @@ var (
 	validGroupModes  = map[string]bool{"on_mention": true, "active": true, "silent": true}
 	validTargetKinds = map[string]bool{"team_channel": true, "external_group": true}
 	validPlatforms   = map[string]bool{"team": true, "telegram": true, "discord": true, "feishu": true, "lark": true, "weixin": true}
-	slugNonAlnumRE   = regexp.MustCompile(`[^a-z0-9_-]+`)
-	slugCollapseRE   = regexp.MustCompile(`[-_]{2,}`)
-	hexColorRE      = regexp.MustCompile(`^#[0-9a-fA-F]{3,8}$`)
+	slugNonAlnumRE   = lazyre.New(`[^a-z0-9_-]+`)
+	slugCollapseRE   = lazyre.New(`[-_]{2,}`)
+	hexColorRE      = lazyre.New(`^#[0-9a-fA-F]{3,8}$`)
 	botColorPalette = []string{
 		"#1f1f23", "#52647a", "#527966", "#9a6374", "#a8844c", "#565e8a",
 		"#447478", "#735f84", "#a86452", "#7c6352", "#6b6b70", "#eceae4",
@@ -1063,6 +1063,56 @@ func (r *Registry) WriteSoul(bot *BotProfile, content string) error {
 		return err
 	}
 	if err := os.Rename(tmp, bot.SoulPath); err != nil {
+		return err
+	}
+	r.emitChange()
+	return nil
+}
+
+// userPath is a bot's own USER.md, beside its SOUL.md; "" for the default
+// bot, whose profile is the shared one.
+func (r *Registry) userPath(bot *BotProfile) string {
+	if bot == nil || bot.IsDefault || bot.SoulPath == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(bot.SoulPath), "USER.md")
+}
+
+// ReadUser reads a bot's own USER.md, "" when it has none and reads the
+// shared one (persona.Load).
+func (r *Registry) ReadUser(bot *BotProfile) string {
+	p := r.userPath(bot)
+	if p == "" {
+		return ""
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+// WriteUser gives a bot its own USER.md; blank text takes it away again.
+func (r *Registry) WriteUser(bot *BotProfile, content string) error {
+	p := r.userPath(bot)
+	if p == "" {
+		return berr(400, "This bot reads the shared USER.md")
+	}
+	if strings.TrimSpace(content) == "" {
+		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		r.emitChange()
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	tmp := p + ".tmp"
+	if err := os.WriteFile(tmp, []byte(content), 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, p); err != nil {
 		return err
 	}
 	r.emitChange()

@@ -1,0 +1,34 @@
+name: Sync Alma upstream
+
+on:
+  schedule:
+    - cron: '0 19 * * *' # 19:00 UTC = 03:00 Asia/Shanghai the next day
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-alma-main
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'kovarit/alma' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Merge yetone/alma main into kovarit/alma main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          upstream=$(gh api repos/yetone/alma/branches/main --jq '.commit.sha')
+          [[ "$upstream" =~ ^[0-9a-f]{40}$ ]]
+          echo "Syncing yetone/alma@$upstream into kovarit/alma:main"
+          # GitHub returns 204 if already up to date and 409 on conflict.
+          gh api --method POST repos/kovarit/alma/merges \
+            -f base=main -f head="$upstream" \
+            -f commit_message="chore(sync): 同步上游 main 分支" --silent
+          echo "kovarit/alma:main includes $upstream" >> "$GITHUB_STEP_SUMMARY"

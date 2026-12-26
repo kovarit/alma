@@ -95,8 +95,13 @@ var errDefer = httpx.ErrDefer
 
 // Register adds the group's routes in Express's order.
 func (s *Service) Register(r *router.Registry) {
-	h := func(m, p string, body bool, fn router.Handler) { r.Handle(m, p, Group, body, fn) }
 	const ws = "/api/workspaces/:id"
+	h := func(m, p string, body bool, fn router.Handler) {
+		if strings.HasPrefix(p, ws+"/git/") {
+			fn = repoAware(fn) // nestedrepos.go
+		}
+		r.Handle(m, p, Group, body, fn)
+	}
 	get, post, put, del := http.MethodGet, http.MethodPost, http.MethodPut, http.MethodDelete
 
 	h(get, "/api/workspaces", false, s.list)
@@ -128,6 +133,7 @@ func (s *Service) Register(r *router.Registry) {
 		r.HandleWSPrefix(WorkspaceWSPrefix, Group, s.WorkspaceSocket(s.Proxy))
 	}
 
+	h(get, ws+"/git/repos", false, s.gitRepos) // Go's own
 	h(get, ws+"/git/status", false, s.gitStatus)
 	h(get, ws+"/git/is-repo", false, s.gitIsRepo)
 	h(post, ws+"/git/init", false, s.gitInit)
@@ -663,6 +669,9 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request, raw []byte, ove
 	if runtime.GOOS == "windows" && hostID == "" && p == "This PC" {
 		httpx.Error(w, r, 400, "Choose a drive or a folder in it.")
 		return nil
+	}
+	if runtime.GOOS == "windows" && hostID == "" {
+		p = wholeWslShare(p)
 	}
 	// getWorkspaceByPath(path, remoteHostId ?? null): "" is a string host.
 	var existing *workspace

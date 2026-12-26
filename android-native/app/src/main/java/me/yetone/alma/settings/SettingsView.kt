@@ -222,7 +222,7 @@ private fun SettingsRoot(
             ) {
                 pairings.forEach { p ->
                     val active = p.id == current?.id
-                    SwipeRow(trailing = listOf(SwipeAction("Forget", "trash", Sys.red) { forget(p) }), always = true) {
+                    SwipeRow(trailing = listOf(SwipeAction("Forget", "trash", Sys.red) { forget(p) }), fullSwipe = false, always = true) {
                         IosRow(
                             Modifier.background(LocalSectionFill.current ?: Theme.Surface.cell),
                                 onClick = {
@@ -401,6 +401,8 @@ private fun SettingsRoot(
                     }
                 }
             }
+
+            if (app.api != null) FoldSection(app)
 
             IosSection {
                 Labeled("Quick Phrases", "", disclosure = true) { push(SettingsPage.PHRASES) }
@@ -773,7 +775,7 @@ private fun LeadMuteRows(app: AppModel) {
 
 /** A row whose value is picked from a menu. */
 @Composable
-private fun MenuRow(title: String, value: String, items: List<MenuItem>, separator: Boolean = true) {
+internal fun MenuRow(title: String, value: String, items: List<MenuItem>, separator: Boolean = true) {
     var open by remember { mutableStateOf(false) }
     Box {
         IosRow(onClick = { open = true }, separator = separator) {

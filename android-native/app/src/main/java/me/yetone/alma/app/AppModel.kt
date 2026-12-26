@@ -291,6 +291,14 @@ class AppModel {
     var composeLink by mutableStateOf<me.yetone.alma.support.ComposeLink?>(null)
     var landOnAnswerThreadId by mutableStateOf<String?>(null)
 
+    /** The chat whose composer takes the keyboard as soon as it is there: a
+     *  notification's "Reply" that couldn't take the words itself. */
+    var writeIn by mutableStateOf<WriteIn?>(null)
+
+    class WriteIn(val threadId: String, private val at: Long = android.os.SystemClock.elapsedRealtime()) {
+        val expired: Boolean get() = android.os.SystemClock.elapsedRealtime() - at > 30_000
+    }
+
     /** The model and effort picked for the computer on screen: each
      *  computer has its own providers, so each keeps its own pick. */
     var selectedModel by mutableStateOf<String?>(null); private set
@@ -525,6 +533,7 @@ class AppModel {
         if (!force && p.id == pairing?.id) return
         Log.app.info("switch to Mac ${p.id}")
         landOnChatList = chatListOpen
+        undoDelete.settle()
         PairingStore.activeId = p.id
         disconnect()
         resetMacState()
@@ -1423,12 +1432,13 @@ class AppModel {
 
     suspend fun refreshActiveLeads() {
         val api = api ?: return
-        val summaries = runCatching { me.yetone.alma.networking.LeadApi(api.backend).all() }.getOrNull() ?: return
+        val (summaries, childThreads) = runCatching { me.yetone.alma.networking.LeadApi(api.backend).all() }.getOrNull() ?: return
         if (this.api !== api) return
         val ids = HashSet<String>()
         val workingAlma = HashSet<String>()
         val workingHerdr = HashSet<String>()
-        val kids = HashSet<String>()
+        // The ones a lead has put away or handed over are on no lead's list.
+        val kids = HashSet(childThreads)
         for (l in summaries) {
             kids.addAll(l.childThreadIds)
             val active = l.active || l.working > 0 || l.needsYou > 0
@@ -1522,8 +1532,12 @@ class AppModel {
 
     /** Tests and screenshots: a loaded chat list with no computer behind it
      *  (iOS devSeedThreads / devSeedUnseen). */
-    fun devSeedThreads(threads: List<ChatThread>, workspaces: List<Workspace>, unseen: Map<String, java.time.Instant> = emptyMap()) {
+    fun devSeedThreads(
+        threads: List<ChatThread>, workspaces: List<Workspace>, unseen: Map<String, java.time.Instant> = emptyMap(),
+        approvals: List<PendingApproval> = emptyList(),
+    ) {
         this.threads = listed(threads)
+        if (approvals.isNotEmpty()) pendingApprovals = approvals
         this.workspaces = workspaces
         threadsLoaded = true
         status = ConnectionStatus.Online
@@ -1670,6 +1684,25 @@ class AppModel {
     }
     private var backgroundModelEdits = 0
     private var backgroundModelSave: kotlinx.coroutines.Job? = null
+
+    /** Settings → Tool calls and Fold thinking (settings/FoldSettings.kt). */
+    fun setFold(change: me.yetone.alma.chat.FoldChange) {
+        settingsFresh = true
+        settingsFetchSeq++ // an answer asked for before this change would show the old value
+        val computer = pairing?.id
+        val saver = foldSaver?.takeIf { it.first == computer }?.second ?: me.yetone.alma.settings.FoldSettingsSaver(
+            scope, { settings }, { settings = it },
+            save = { c -> (api ?: throw me.yetone.alma.networking.ApiError(0, me.yetone.alma.support.L10n.tr("Not connected"))).setFold(c) },
+            current = { pairing?.id == computer },
+            adopt = { adoptSettings(it) },
+            failed = { e -> foldSettingsError = me.yetone.alma.support.ErrorText.of(e, me.yetone.alma.support.L10n.tr("Not connected")) },
+            refresh = { refreshSettings() },
+        ).also { foldSaver = computer to it }
+        saver.set(change)
+    }
+    private var foldSaver: Pair<String?, me.yetone.alma.settings.FoldSettingsSaver>? = null
+    /** Why the last of those changes wasn't saved, until it was read. */
+    var foldSettingsError by mutableStateOf<String?>(null)
 
     private fun saveUISwitch(key: String, on: Boolean) {
         settingsFresh = true
@@ -1832,8 +1865,16 @@ class AppModel {
         return t
     }
 
-    suspend fun deleteThread(id: String) {
-        val api = api ?: return
+    /** Chats a list just let go of, for as long as Undo is on offer. */
+    val undoDelete = me.yetone.alma.threads.UndoDelete(scope) { ids ->
+        val from = api
+        for (id in ids) deleteThread(id, from)
+    }
+
+    /** [from]: the computer the chat is on, when that may have been left since. */
+    suspend fun deleteThread(id: String, from: AlmaApi? = api) {
+        val api = from ?: return
+        if (this.api !== api) { runCatching { api.deleteThread(id) }; return }
         val previous = threads.firstOrNull { it.id == id }
         val previousModel = threadModels[id]
         threadsFetchSeq++
@@ -2224,7 +2265,7 @@ class AppModel {
     private fun latestActivity(t: ChatThread): Instant = heldActivity[t.id]?.takeIf { it.isAfter(t.updatedAt) } ?: t.updatedAt
 
     /** A tapped notification: show this conversation next. */
-    fun open(threadId: String, mac: String? = null, push: Boolean = false) {
+    fun open(threadId: String, mac: String? = null, push: Boolean = false, write: Boolean = false) {
         var threadId = threadId
         val other = if (mac != null && pairing?.pushKey != mac) pairings.firstOrNull { it.pushKey == mac } else null
         if (other != null) {
@@ -2240,6 +2281,7 @@ class AppModel {
         requestedPush = push
         requestedThreadId = threadId
         landOnAnswerThreadId = threadId
+        writeIn = if (write) WriteIn(threadId) else null
     }
 
     /** A finger rests on the row that opens [route] (`design/BeforeTap.kt`):

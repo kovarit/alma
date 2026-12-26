@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 
@@ -431,9 +433,10 @@ func (a *App) lgAddProject() {
 		}
 		a.update(func() {
 			if err == nil && ws != nil {
-				target.ux72Joined(ws.ID) // ux72_spaces.go: into the workspace in view
-				st.place = ws.ID
+				lgAdded(st, target, ws)
+				return
 			}
+			st.place = lgFolderID + path // it is one already: the page finds it by its folder
 			target.sbFetchWorkspaces()
 		})
 	}, nil)
@@ -453,9 +456,10 @@ func (a *App) lgOpen() {
 	a.navigate(lgRoute)
 }
 
-// lgPlaceNow is the project the person is in: the shown agent's folder's,
-// else the open chat's, else the one the list keeps to; "" for none. seen
-// is false for a chat left behind on Alma's side while herdr's is shown.
+// lgPlaceNow is the project the person is in: the shown agent's folder's
+// (its workspace's folder when that is no project yet), else the open
+// chat's, else the one the list keeps to; "" for none. seen is false for a
+// chat left behind on Alma's side while herdr's is shown.
 func (a *App) lgPlaceNow() (id string, seen bool) {
 	target := a.lgApp()
 	if target == nil {
@@ -467,6 +471,9 @@ func (a *App) lgPlaceNow() (id string, seen bool) {
 			if lgUnder(dir, w.Path) && len(w.Path) > len(best) {
 				best, id = w.Path, w.ID
 			}
+		}
+		if id == "" {
+			id = a.lgPaneFolder(h, pane)
 		}
 		return id, true
 	}
@@ -504,32 +511,20 @@ func (a *App) lgSquadForPlace(st *lgState) string {
 			return s.ID
 		}
 	}
-	for _, w := range a.lgProjects() {
-		if w.ID != st.place {
-			continue
-		}
-		for _, s := range st.squads {
-			if s.Cwd == w.Path {
-				return s.ID
+	dir, ok := lgFolderOf(st.place)
+	if !ok {
+		for _, w := range a.lgProjects() {
+			if w.ID == st.place {
+				dir = w.Path
 			}
 		}
 	}
-	return ""
-}
-
-func (a *App) lgPlace() *api.Workspace {
-	st := a.lg()
-	ps := a.lgProjects()
-	for i := range ps {
-		if ps[i].ID == st.place {
-			return &ps[i]
+	for _, s := range st.squads {
+		if dir != "" && s.Cwd == dir {
+			return s.ID
 		}
 	}
-	if len(ps) > 0 {
-		st.place = ps[0].ID
-		return &ps[0]
-	}
-	return nil
+	return ""
 }
 
 // ---- labels ----
@@ -607,7 +602,8 @@ func lgCallsign(s string) string {
 	if s == "" {
 		return s
 	}
-	return strings.ToUpper(s[:1]) + s[1:]
+	r, n := utf8.DecodeRuneInString(s) // a callsign may be in any language
+	return string(unicode.ToUpper(r)) + s[n:]
 }
 
 func lgTemplates() []selOpt {
@@ -777,19 +773,7 @@ func (a *App) lgAssemble(c *ui.Context, p *theme.Palette) {
 			st.placeOpen = !st.placeOpen
 		}
 		hdsPopover(c, p, pb, &st.placeOpen, &st.placePres, 240, false, func() {
-			for _, w := range a.lgProjects() {
-				w := w
-				it := hdsPopItem(c, p, "lg-pl:"+w.ID, nil, sbWsName(&w), p.Foreground, false)
-				it.Children(func() {
-					if w.ID == st.place {
-						ui.Icon(c, bdICheck).Size(13, 13).Shrink(0).TextColor(p.Foreground)
-					}
-				})
-				if it.Clicked() {
-					st.placeOpen = false
-					st.place = w.ID
-				}
-			}
+			a.lgPlaceMenu(c, p)
 		})
 		ui.Row(c.Key("lg-asm-btns")).Gap(6.5).AlignItems(ui.Center).Margin(6.5, 0, 0, 0).Children(func() {
 			if st.assembling && len(st.squads) > 0 {
@@ -798,27 +782,13 @@ func (a *App) lgAssemble(c *ui.Context, p *theme.Palette) {
 				}
 			}
 			if g4Btn(c.Key("lg-blank"), p, g4B{v: g4Outline, label: i18n.T("legion.blank", "Start blank"), spin: st.busy == "blank", disabled: st.busy != ""}).Clicked() {
-				pid := place.ID
-				var made *api.LegionSquad
-				a.lgDo("blank", func(ctx context.Context, cl *api.Client) (err error) {
-					made, err = cl.LegionCreateSquad(ctx, pid, "")
-					return err
-				}, func(err error) {
-					if err == nil {
-						a.lgPutOf(st, made)
-					}
+				a.lgMake("blank", *place, func(ctx context.Context, cl *api.Client, project, cwd string) (*api.LegionSquad, error) {
+					return cl.LegionCreateSquad(ctx, project, cwd)
 				})
 			}
 			if g4Btn(c.Key("lg-scaffold"), p, g4B{v: g4Primary, icon: lgIFlag, iconSize: 13, label: i18n.T("legion.assemble", "Assemble"), spin: st.busy == "scaffold", disabled: st.busy != ""}).Clicked() {
-				pid := place.ID
-				var made *api.LegionSquad
-				a.lgDo("scaffold", func(ctx context.Context, cl *api.Client) (err error) {
-					made, err = cl.LegionScaffold(ctx, pid, "", "", "standard")
-					return err
-				}, func(err error) {
-					if err == nil {
-						a.lgPutOf(st, made)
-					}
+				a.lgMake("scaffold", *place, func(ctx context.Context, cl *api.Client, project, cwd string) (*api.LegionSquad, error) {
+					return cl.LegionScaffold(ctx, project, cwd, "", "standard")
 				})
 			}
 		})
@@ -875,9 +845,15 @@ func (a *App) lgHeader(c *ui.Context, p *theme.Palette) {
 				st.assembling = true
 			}
 		})
+		// In sight too, not only in the menu under the squad's name
+		// (X: KoKoQwQ46 looked for it all over).
+		g := ghostIcon{w: 26, radius: radiusMd, icon: 14, fg: p.MutedForeground, hoverFg: p.Foreground}
+		if g.build(c.Key("lg-new"), p, bdIPlus, i18n.T("legion.newSquad", "New squad")).Clicked() {
+			st.switcher = false
+			st.assembling = true
+		}
 		ui.Spacer(c).Grow(1)
 		a.lgViewSwitch(c, p)
-		g := ghostIcon{w: 26, radius: radiusMd, icon: 14, fg: p.MutedForeground, hoverFg: p.Foreground}
 		more := g.build(c.Key("lg-more"), p, lgIMore, i18n.T("legion.more", "More"))
 		if more.Clicked() {
 			st.moreOpen = !st.moreOpen

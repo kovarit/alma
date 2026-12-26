@@ -360,6 +360,9 @@ type hdsCreating struct {
 	pinBottom    bool
 	draft        *hdcDraft
 	ps           *hdcPaneSt
+	// typing is whether the box has the typing, and caret where in it.
+	typing       bool
+	caret        int
 	permMode     string
 	permSaved    string
 	permRestored bool
@@ -370,6 +373,10 @@ type hdsCreating struct {
 	// workspace's first) instead of a new tab.
 	launch *hdsLaunch
 	pane   string
+	// account: the login it starts on, "" the default (hds_accounts.go).
+	account         string
+	accountRestored bool
+	accountPop      cmpHover
 }
 
 // hdsWtLine is a step in the creating log; shown once it has played its
@@ -445,7 +452,8 @@ func (a *App) hdsCreate(cr *hdsCreating, worktree bool) {
 		cr.draft.sending = true
 	}
 	lazy, prompt, typed, atts := cr.lazy, cr.pending, cr.pendingTyped, cr.pendingAtts
-	launch, pane, permMode := cr.launch.Args(), cr.pane, cr.resolvePermMode()
+	pane, permMode := cr.pane, cr.resolvePermMode()
+	opt := herdr.StartOptions{PermMode: permMode, Account: cr.accountID(), Launch: cr.launch.Args()}
 	onStep := func(st herdr.WorktreeStep) {
 		a.update(func() {
 			if cr.busy && cr.attempt == attempt && len(cr.log) < 16 {
@@ -465,9 +473,9 @@ func (a *App) hdsCreate(cr *hdsCreating, worktree bool) {
 		if lazy {
 			ctx, cancel := context.WithTimeout(a.ctx, 3*time.Minute)
 			if pane != "" {
-				id, err = cr.store.StartPromptWithPermSteps(ctx, pane, cr.agent, prompt, permMode, onStep, launch...)
+				id, err = cr.store.StartPromptOn(ctx, pane, cr.agent, prompt, opt, onStep)
 			} else {
-				id, err = cr.store.NewAgentTabPromptWithPermSteps(ctx, cr.ws, cr.cwd, cr.agent, worktree, prompt, permMode, onStep, launch...)
+				id, err = cr.store.NewAgentTabPromptOn(ctx, cr.ws, cr.cwd, cr.agent, worktree, prompt, opt, onStep)
 			}
 			cancel()
 		} else {
@@ -503,6 +511,7 @@ func (a *App) hdsCreate(cr *hdsCreating, worktree bool) {
 					if d.text == "" && len(d.atts) == 0 {
 						d.text, d.atts, d.caret = typed, atts, utf8.RuneCountInString(typed)
 					}
+					d.focus = d.focus || here && cr.typing
 					d.err = err.Error()
 					if here {
 						a.artHdGuardNewChat("hd:" + cr.host + ":" + id)
@@ -539,11 +548,19 @@ func (a *App) hdsCreate(cr *hdsCreating, worktree bool) {
 				key := cr.host + ":" + id
 				hdc := a.hdcSt()
 				hdcHistory.Add(key, typed)
+				next := hdc.draft(key)
 				if cr.draft != nil && (cr.draft.text != "" || len(cr.draft.atts) > 0) {
-					next := hdc.draft(key)
 					if next.text == "" && len(next.atts) == 0 {
 						next.text, next.atts, next.caret = cr.draft.text, cr.draft.atts, utf8.RuneCountInString(cr.draft.text)
+						if cr.typing {
+							next.caret = cr.caret
+						}
 					}
+				}
+				if here {
+					// The typing goes on in the chat's box. The ask below is
+					// for a field that has it, and this page's still does.
+					next.focus = next.focus || cr.typing
 				}
 				if prompt != "" && !strings.HasPrefix(strings.TrimSpace(prompt), "/") {
 					cb := a.hdg().chatOf(cr.store.Backend)
@@ -555,6 +572,9 @@ func (a *App) hdsCreate(cr *hdsCreating, worktree bool) {
 						hdc.handedSending = map[string]string{}
 					}
 					hdc.handedSending[key] = pid
+					if here {
+						hdc.handCard(key, cr)
+					}
 				}
 			}
 			if here {
@@ -690,7 +710,8 @@ func (a *App) hdsLazyPage(c *ui.Context, p *theme.Palette, sel hdsSel, cr *hdsCr
 	ui.Column(c.Key("hdc-main")).Grow(1).FillWidth().FillHeight().MinHeight(0).MinWidth(0).Children(func() {
 		a.hdsLazyHeader(c, p, cr, pane)
 		chatCol := ui.Column(c.Key("hdc-chat")).Grow(1).MinHeight(0).FillWidth().Padding(0, 0, 9.75, 9.75)
-		rowsL, rowsR, botL, botR := a.hdcColumn(chatCol.LayoutBounds().W)
+		colW, _ := a.paneHdcColWidths(chatCol, nil, chatCol.LayoutBounds().W)
+		rowsL, rowsR, botL, botR := a.hdcColumn(colW)
 		chatCol.Children(func() {
 			if cr.pending == "" {
 				ready := ui.Column(c.Key("hds-wt-ready")).Grow(1).FillWidth().MinHeight(0)
@@ -718,9 +739,7 @@ func (a *App) hdsLazyPage(c *ui.Context, p *theme.Palette, sel hdsSel, cr *hdsCr
 					ui.Scroll(c.Key("hdc-scroll")).TrackScroll(sc).Absolute().Left(0).Top(0).Right(0).Bottom(0).Children(func() {
 						ui.Column(c.Key("hdc-rows")).FillWidth().Gap(18).Padding(19.5, rowsR, 19.5, rowsL).LineHeight(1.4).Children(func() {
 							hdcRise(c, "pending-msg", 10, 320*time.Millisecond, true, func() {
-								ui.Column(c.Key("dim")).FillWidth().Opacity(.6).Children(func() {
-									a.hdcUserBubble(c, p, ps, &cr.pendingItem)
-								})
+								a.hdcUserBubble(c, p, ps, &cr.pendingItem)
 							})
 							hdcRise(c, "wt-progress", 8, 280*time.Millisecond, true, func() {
 								a.hdsLazyCard(c, p, cr, pane)
@@ -1072,6 +1091,9 @@ func (a *App) hdsLazyComposer(c *ui.Context, p *theme.Palette, sel hdsSel, cr *h
 				ta.SetTextSelection(d.caret, d.caret)
 				d.caret = -1
 			}
+			if cr.typing = ta.Focused(); cr.typing {
+				_, cr.caret = ta.TextSelection()
+			}
 			d.hdcMarks(c, ta, p, builtins, mSigil) // cmp_marks.go
 			a.cmpExpandHeight(c, ta, exp, 44, false)
 			taBox.Children(func() { a.cmpExpandButton(c, p, taBox, card, ta, exp, 6.5) })
@@ -1101,6 +1123,7 @@ func (a *App) hdsLazyComposer(c *ui.Context, p *theme.Palette, sel hdsSel, cr *h
 					l := a.hdsLaunchOf(cr, ps.sel.Backend)
 					a.hdsLaunchPickers(c, p, l, cr.busy)
 					a.hdsLazyPermChip(c, p, cr, l)
+					a.hdsAccountChip(c, p, cr)
 				}
 				ui.Box(c.Key("spacer")).Grow(1)
 				a.hdcPromptOptAction(c, p, ps.key, d)
